@@ -94,5 +94,23 @@ if ($code['orig'] -ne 0 -or $code['patch'] -ne 0) {
     }
 }
 Say "$verdict : $detail"
-"$verdict : $detail" | Set-Content "$out\RESULT.txt"
+
+# decode rates: the engine's own stats lines from each stderr log, so the verdict file alone
+# answers both questions (identity and speed) without opening the logs.
+$rates = @{}
+foreach ($v in @(@('orig',$orig), @('patch',$patch))) {
+    $name = $v[0]
+    $lines = @(Get-Content "$out\$name.log" -ErrorAction SilentlyContinue | Select-String -Pattern 'tok|t/s' | Select-Object -Last 4 | ForEach-Object { $_.Line.Trim() })
+    $rates[$name] = $lines
+    foreach ($l in $lines) { Say "rate $name : $l" }
+}
+
+$result = @("$verdict : $detail")
+foreach ($name in @('orig','patch')) {
+    $result += "rate ${name}:"
+    $result += ($rates[$name] | ForEach-Object { "  $_" })
+}
+$result += "output dir: $out"
+$result | Set-Content "$out\RESULT.txt"
+"$ts  $verdict  $out" | Set-Content "$root\measure\ab-greedy-latest.txt"
 if ($verdict -eq 'PASS') { exit 0 } else { exit 1 }
