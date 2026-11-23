@@ -62,20 +62,26 @@
 
 ### 확정 실행 순서 (측정 우선순위, 포팅 승인은 게이트 통과 후에만)
 
-| 순 | 커밋 | 항목 | 유형 |
-|---|---|---|---|
-| 1 | `5d129446` | PROBE adapt: 맞는 크기 free slot만 | 안전성 |
-| 2 | `0d6ce1e3` | AVX2 multi-token row task 12→8 | 속도 |
-| 3 | `6370f0ba` | draft wait/JobRunner/adapt 스핀 50µs 후 yield | 속도 |
-| 4 | `25420d2d` | IQ3_XXS CPU row gather (VNNI 확인됨) | 속도 |
-| 5 | `948bebcf` | pool worker 수 토폴로지 결정 | 속도 |
-| 6 | `ec341726` | Q6_K staged kernel | 속도 |
-| 7 | `62a77f53` | victim 정책 (opt-in) | 실험 |
-| 8 | `97bf1f16`+`d7558e4e` | suffix 8-gram (반복 프롬프트 시에만) | 조건부 |
-| 9 | `3ac46aad` | free places 예산 경계 | 견고성 |
-| 10 | `12e527e` | Windows Host VMM | 보류 |
-| — | `bfe266fd` | QSA wide threshold (135K+ 전용) | 강등 |
-| — | A5 3종 | qwen4exp 호출부 없음 | 제외 |
+상태 열이 유일한 진실 — 항목을 처리한 그 발에서 이 표를 갱신할 것 (전 재시작 시 이 파일부터 읽을 것).
+
+| 순 | 커밋 | 항목 | 유형 | 상태 |
+|---|---|---|---|---|
+| 1 | `5d129446` | PROBE adapt: 맞는 크기 free slot만 | 안전성 | 대기 |
+| 2 | `0d6ce1e3` | AVX2 multi-token row task 12→8 | 속도 | 대기 |
+| 3 | `6370f0ba` | draft wait/JobRunner/adapt 스핀 50µs 후 yield | 속도 | 대기 |
+| 4 | `25420d2d` | IQ3_XXS CPU row gather (VNNI 확인됨) | 속도 | 대기 |
+| 5 | `948bebcf` | pool worker 수 토폴로지 결정 | 속도 | 대기 |
+| 6 | `ec341726` | Q6_K staged kernel | 속도 | 대기 |
+| 7 | `62a77f53` | victim 정책 (opt-in) | 실험 | 대기 |
+| 8 | `97bf1f16`+`d7558e4e` | suffix 8-gram (반복 프롬프트 시에만) | 조건부 | 대기 |
+| 9 | `3ac46aad` | free places 예산 경계 | 견고성 | 대기 |
+| 10 | `12e527e` | Windows Host VMM | 보류 | 대기 |
+| — | `bfe266fd` | QSA wide threshold (135K+ 전용) | 강등 | 보류 |
+| — | A5 3종 (`073937e5`+`e7bd2d1a`+`d7e3341f`) | qwen4exp 호출부 없음 | 제외 | 제외 |
+
+처리 기록 형식: 상태는 `대기/진행중/머지됨(커밋)/기각(사유)/보류` + 판정 줄에
+chat·agent 디코드 중앙값 A/B 수치(202.5 W 명시)를 남긴다. 업스트림 소스는 `~/study/ai/basalt`
+(`git show <hash>`), 이식 규칙과 게이트는 위 §.
 
 ### 게이트 규칙 (채택)
 
