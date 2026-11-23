@@ -8,6 +8,9 @@ $root  = 'D:\study\ai\adamant-exp'
 $repo  = 'D:\study\ai\adamant'
 $orig  = "$root\bin\Release\basalt-old.exe"             # the pre-port build (7807b5f2, engine tree identical to the deployed one before the console port)
 $patch = "$root\bin\Release\basalt.exe"                 # the console-figures build (mac-phase2-exp, 652c0d96)
+# positional overrides: ab-greedy.bat [origExe] [patchExe] - for item gates the baseline is the running build
+if ($args.Count -ge 1 -and $args[0] -notmatch '^-') { $orig = $args[0] }
+if ($args.Count -ge 2 -and $args[1] -notmatch '^-') { $patch = $args[1] }
 $pack  = "$repo\models\Qwen3.8-FN-UD-IQ3_XXS.basalt"
 $ids   = "$repo\data\bench\conv.ids"                    # pre-tokenized chat prompt (the bench fixture)
 $prof  = "$repo\data\profiles\my-iq3xxs.bin"            # same placement on both sides; read-only, no -save
