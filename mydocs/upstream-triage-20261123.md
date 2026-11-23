@@ -45,3 +45,42 @@
 - inkling2 / hy4flash / deepseek41 / maya — 타 모델 전용
 - cgroup 가독(`platform: available_memory()` 등) — Linux 전용
 - `platform: gather the windows of a prefetch ask` (`7a9cdd6b`) — 이식했으나 Ada 디코드 −15% 회귀, 리버트済み(`fec02ae2`)
+
+## GPT 리뷰 반영 + 실측 검증 (같은 날)
+
+검증된 정정:
+- **A5 제외**: `d7e3341f` 호출부는 dense/deepseek41/hy4flash/adapter뿐 — qwen4exp 없음.
+  chance 기반 창 선택은 우리 MTP 경로에 미적용. (결정화 408e8373 유지)
+- **A1 게이트 충족**: CPU = Core Ultra 7 265K (Arrow Lake, AVX512-VNNI) + 우리 빌드
+  `/arch:AVX512 -D__AVX512VNNI__=1` — gather 경로 활성 조건 성립.
+- **A7 강등**: 발동 조건(max_blocks>33,792 ∧ nq>16 ∧ active_blocks≥4,608) — 4k/16k/32k
+  벤치 전부 미발동, 135K+ 프롬프트 전용.
+- **A9 분리**: `5d129446`은 안전성(레이어별 blob 크기 다른 UD 팩에서 오배치 방지) — 승격.
+  `62a77f53`은 opt-in victim 정책 — 실험 항목.
+- **누락 추가**: `948bebcf` (pool worker 수를 토폴로지 기반으로 — P/E 코어 혼재 265K 관련),
+  `3ac46aad` 승격 사유: 업스트림 실측 free places 부족 시 decode 154→72 사례.
+
+### 확정 실행 순서 (측정 우선순위, 포팅 승인은 게이트 통과 후에만)
+
+| 순 | 커밋 | 항목 | 유형 |
+|---|---|---|---|
+| 1 | `5d129446` | PROBE adapt: 맞는 크기 free slot만 | 안전성 |
+| 2 | `0d6ce1e3` | AVX2 multi-token row task 12→8 | 속도 |
+| 3 | `6370f0ba` | draft wait/JobRunner/adapt 스핀 50µs 후 yield | 속도 |
+| 4 | `25420d2d` | IQ3_XXS CPU row gather (VNNI 확인됨) | 속도 |
+| 5 | `948bebcf` | pool worker 수 토폴로지 결정 | 속도 |
+| 6 | `ec341726` | Q6_K staged kernel | 속도 |
+| 7 | `62a77f53` | victim 정책 (opt-in) | 실험 |
+| 8 | `97bf1f16`+`d7558e4e` | suffix 8-gram (반복 프롬프트 시에만) | 조건부 |
+| 9 | `3ac46aad` | free places 예산 경계 | 견고성 |
+| 10 | `12e527e` | Windows Host VMM | 보류 |
+| — | `bfe266fd` | QSA wide threshold (135K+ 전용) | 강등 |
+| — | A5 3종 | qwen4exp 호출부 없음 | 제외 |
+
+### 게이트 규칙 (채택)
+
+선별: 3회 중앙값 스캐닝. 판정: **페어 5회 이상 교차 실행**(같은 프로필·설정에서 기준/후보를
+번갈아), 상대 변화율 중앙값 + 기준선 MAD로 노이즈 산출. 통과 = 디코드(chat/agent) 중앙값
+−1% 이내 ∧ 프리필 −2% 이내 ∧ OOM/크래시 0 ∧ 그리디 동일. "개선" 인정 = 개선 ≥ 2% 또는
+노이즈 2배 초과. 후보별 추가 지표: A1/A2=CPU 전문가 처리량·worker, A3=창 사이 GPU idle,
+A4=suffix 매치 길이·수용/창, A9=히트율·스왑수, VMM=pin량·fallback·PCIe.
