@@ -74,7 +74,7 @@
 | 4 | `25420d2d` | IQ3_XXS CPU row gather (VNNI 확인됨) | 속도 | 대기 |
 | 5 | `948bebcf` | pool worker 수 토폴로지 결정 | 속도 | 기각 (사용자 결정 2026-11-23) |
 | 6 | `ec341726` | Q6_K staged kernel | 속도 | 대기 |
-| 7 | `62a77f53` | victim 정책 (opt-in) | 실험 | 대기 |
+| 7 | `62a77f53` | victim 정책 (opt-in) | 실험 | **적용 불가** — 수정 대상 `expert_tier.*`/`tier_policy.hpp`가 adamant에 없음(전부 modify/delete 충돌). adamant 어댑티브 티어는 랭킹 기반(`tiers.cpp`)으로 재작성돼 LRU 슬롯 경로가 없음. 이식 불가, 아이디어 구현은 신규 기능 |
 | 8 | `97bf1f16`+`d7558e4e` | suffix 8-gram (반복 프롬프트 시에만) | 조건부 | 대기 |
 | 9 | `3ac46aad` | free places 예산 경계 | 견고성 | 대기 |
 | 10 | `12e527e` | Windows Host VMM | 보류 | 대기 |
