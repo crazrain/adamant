@@ -8,6 +8,7 @@
 |---|---|---|
 | 분기점(merge-base) | `d2480d1` (2026-11-08) = 지시된 비교 기준 커밋과 동일 | `git merge-base HEAD basalt/main` |
 | **분석 시점 upstream HEAD** | `8ba264c0` (2026-11-20) — 다음 추적은 `git -C ~/study/ai/basalt log --oneline 8ba264c0..main` | `git rev-parse basalt/main` |
+| **추적 2차 (2026-11-23)** | `8ba264c0..34f4c3bb` 192개 선별 완료(7 후보 → `6f1615ac` prefetch만 포팅·벤치 검증, `948bebcf`/`31092eb9` 제외 확정, `abe2be2d` 비교만, `8d49d278`/`43b621ff`/`a950f834` 미착수). 신규 헤드 `8667cc8a`: `34f4c3bb..8667cc8a` 비머지 4개 — community 5080 row·serve `/v1/v1` 라우팅·inkling2 MXFP8+2-CTA TMA(Blackwell)는 무관, **`bfe266fd` prefill: parallelize wide QSA threshold selection**만 qwen4exp 후보(adamant `qsa_select.cu`는 패치 전과 바이트 동일, parity test 동봉) | `git -C ~/study/ai/basalt log --oneline --no-merges 34f4c3bb..origin/main` |
 | upstream 진전 | 649커밋(머지 44 포함), 636파일 +68,577/−9,831 | `git rev-list --count`, `git diff --shortstat` |
 | adamant 전용 | 83커밋 (머지 21 포함) | `git rev-list --count basalt/main..HEAD` |
 | **adamant는 upstream 0.3.1/0.3.2 라인 내용을 이미 어댑트해 품고 있음** | 커밋 `267d6330`, `374c883e` ("merge: upstream basalt 0.3.x line, without deepseek41"). 패치 동일성은 아님(`git cherry` 605건 전부 '+') → **내용 비교가 유일한 판정 기준** | `git log --format="%h %p %s"` |
