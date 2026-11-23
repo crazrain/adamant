@@ -69,10 +69,10 @@
 | 순 | 커밋 | 항목 | 유형 | 상태 |
 |---|---|---|---|---|
 | 1 | `5d129446` | PROBE adapt: 맞는 크기 free slot만 | 안전성 | **머지됨 `434ce3d2`** — 그리디 256토큰 동일 PASS, 오프라인 레이트 117.1→119.3(+1.9%, 노이즈), serve 경로 미호출 확정(python `PROBE` 0건) |
-| 2 | `0d6ce1e3` | AVX2 multi-token row task 12→8 | 속도 | 대기 |
-| 3 | `6370f0ba` | draft wait/JobRunner/adapt 스핀 50µs 후 yield | 속도 | 대기 |
+| 2 | `0d6ce1e3` | AVX2 multi-token row task 12→8 | 속도 | **기각** — 페어 벤치(핫, 202.5W) c1 163.8/165.5 vs c2 163.2·164.7/165.1·165.4 = ±0.5% 노이즈. 그리디 동일·오프라인 +1.1%였으나 서빙 디코드는 GPU 지배로 CPU 경로 무관. 이 머신에 이득 없음 |
+| 3 | `6370f0ba` | draft wait/JobRunner/adapt 스핀 50µs 후 yield | 속도 | **기각** — 그리디 동일 PASS, 오프라인 +0.8%. 핫 페어 c3 166.0·167.0/167.1·167.6 vs c1 163.8/165.5 = +1.3%이나, 동일 코드 리버트(167.1/168.0) vs c1 간 2%가 노이즈 바닥 → 이득 입증 불가 |
 | 4 | `25420d2d` | IQ3_XXS CPU row gather (VNNI 확인됨) | 속도 | 대기 |
-| 5 | `948bebcf` | pool worker 수 토폴로지 결정 | 속도 | 대기 |
+| 5 | `948bebcf` | pool worker 수 토폴로지 결정 | 속도 | 기각 (사용자 결정 2026-11-23) |
 | 6 | `ec341726` | Q6_K staged kernel | 속도 | 대기 |
 | 7 | `62a77f53` | victim 정책 (opt-in) | 실험 | 대기 |
 | 8 | `97bf1f16`+`d7558e4e` | suffix 8-gram (반복 프롬프트 시에만) | 조건부 | 대기 |
