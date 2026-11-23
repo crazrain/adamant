@@ -48,6 +48,8 @@
 
 ## GPT 리뷰 반영 + 실측 검증 (같은 날)
 
+리뷰 원문 전문(근거·수치·표 전부): `upstream-triage-gpt-review-20261123.md`
+
 검증된 정정:
 - **A5 제외**: `d7e3341f` 호출부는 dense/deepseek41/hy4flash/adapter뿐 — qwen4exp 없음.
   chance 기반 창 선택은 우리 MTP 경로에 미적용. (결정화 408e8373 유지)
