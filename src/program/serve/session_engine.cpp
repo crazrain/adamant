@@ -217,6 +217,23 @@ public:
         return written;
     }
     bool park_idle_engine(std::string&) override { return false; }
+    LookupCounts lookup_counts() override {
+        const basalt::model::ModelSession::ExpertCounts c = sessions_[0]->expert_counts();
+        return {c.hits, c.lookups, c.offloaded, c.files};
+    }
+    bool expert_map(int64_t& total, std::vector<uint8_t>& homes, std::vector<uint32_t>& routed) override {
+        return sessions_[0]->expert_map(total, homes, routed);
+    }
+    std::vector<CardFacts> card_facts() override {
+        std::vector<CardFacts> out;
+        for (const basalt::model::ModelSession::CardExperts& c : sessions_[0]->experts_by_card())
+            out.push_back({c.device, c.slots, 0.0, c.bytes, out.empty() ? -1 : 0});
+        // every session's KV is on the main card; a second card holds experts only
+        int64_t kv = 0;
+        for (const auto& s : sessions_) kv = kv < 0 || s->kv_bytes() < 0 ? -1 : kv + s->kv_bytes();
+        if (!out.empty()) out[0].kv_bytes = kv;
+        return out;
+    }
     bool capture_admit(uint64_t need, uint64_t floor) override {
         return basalt::platform::ram_guard_level() == basalt::platform::RamLevel::Ok &&
                basalt::core::conversation_memory_admit(basalt::core::conversation_available_memory(), need, floor);
@@ -564,6 +581,7 @@ bool SessionRuntime::next_batch_window() {
             d.history_len = sl.pen_n;
         }
         sp.counter = (uint64_t) sl.produced;
+        stats_lookups_begin();
         if (const basalt::model::Result r = session().decode_window(d); !r.ok()) return failed(r.message);
         int a = 0;
         while (a < T - 1 && win_[(size_t) a + 1] == out_[(size_t) a]) ++a;
@@ -584,6 +602,7 @@ bool SessionRuntime::next_batch_window() {
         sl.drafts_accepted += a;
         std::string line = "BT " + std::to_string(b);
         const char* fin = nullptr;
+        const int64_t sent0 = sl.produced;
         for (int i = 0; i <= a && fin == nullptr; ++i) {
             const int32_t y = out_[(size_t) i];
             sl.ids.push_back(win_[(size_t) i]);
@@ -594,6 +613,7 @@ bool SessionRuntime::next_batch_window() {
             const bool eos = std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) y) != o.eos_ids.end();
             fin = eos ? "stop" : sl.stop ? "cancel" : sl.produced >= sl.max_new || sl.p + 2 > o.max_context ? "length" : nullptr;
         }
+        stats_window(b, T - 1, a, (int) (sl.produced - sent0));
         sl.n_dr = 0;
         bool drafting = false;
         if (fin == nullptr && session().max_window() > 1) {
@@ -603,6 +623,7 @@ bool SessionRuntime::next_batch_window() {
         }
         basalt::protocol::emit_text(line + "\n");
         basalt::core::progress_beat();
+        stats_lookups_end();
         if (drafting) {
             const int max_n = std::min(session().max_window() - 1, (int) std::size(sl.dr));
             if (const basalt::model::Result r = session().draft_end(sl.dr, sl.dprob, max_n, sl.n_dr); !r.ok()) return failed(r.message);
