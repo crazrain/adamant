@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Iterator
 
 from serve.engine.errors import EngineDied, EngineSilent, EngineStartError, EngineStarting, EngineStuck, GpuBusy, ModelBusy
+from serve.engine.console import engine_facts, hardware_view
 from serve.engine.mock import Engine
 from serve.frontend import ChatTemplate, Event, images_of, mark_think_literals, unmark_think_literals
 from serve.util.logbuf import LogBuffer
@@ -125,6 +126,8 @@ class Service:
         self.best: dict[str, dict] = {}                 # fastest whole request since start: "decode", "prefill"
         self.history = collections.deque(maxlen=500)    # finished requests, newest last
         self.requests_done = 0                           # finished requests since start
+        self.totals = {"prompt": 0, "reused": 0, "written": 0, "prompt_ms": 0.0, "decode_ms": 0.0}   # their sums
+        self._best_gen = getattr(self.engine, "gen", 0)  # the engine process the figures came from
         self.last_timings = None                         # last request's timings
         self.last_request_at = None                      # last request start or finish
         self.started_at = time.time()
@@ -563,12 +566,22 @@ class Service:
         return {"total": max(1, total), "active": max(0, min(max(1, total), running - waiting)),
                 "queue_depth": queued + waiting}
 
+    def _engine_slots(self, total: int) -> list[dict] | None:
+        """The engine's own slots (ProcessEngine.slot_view), when it has one per row; None otherwise."""
+        view = getattr(self.engine, "slot_view", None)
+        view = view() if callable(view) else None
+        return view if isinstance(view, list) and len(view) == total else None
+
     def slot_table(self) -> tuple[list[dict], list[dict]]:
-        """Per-slot rows and the waiting requests. The oldest running requests take the slots, each keeping its
-        slot until it ends; the rest of the live requests wait for admission."""
+        """Per-slot rows and the waiting requests. Row N is the engine's slot N when the engine says which request
+        runs where (an idle row then shows what its slot holds for the next turn); otherwise the oldest running
+        requests take the rows, each keeping its row until it ends. The rest of the live requests wait for
+        admission."""
         base = self.slot_stats()
         total, active = base["total"], base["active"]
         now = time.time()
+        view = self._engine_slots(total)
+        owners = {v["owner"]: b for b, v in enumerate(view or []) if v["owner"] is not None}
         with self.status_lock:
             if self.live_reqs:
                 live = [st for st, _ in self.live_reqs.values()]
@@ -577,7 +590,13 @@ class Service:
                 live = [self.status] if self.status.get("busy") else []
                 rates = {id(self.status): list(self.rate)}
             live.sort(key=lambda st: st.get("started") or 0)
-            running, waiting = live[:active], live[active:]
+            if owners:                                  # a request in no slot waits for one
+                running = [st for st in live if st.get("thread") in owners]
+                waiting = [st for st in live if st.get("thread") not in owners]
+                for st in running:
+                    st["slot"] = owners[st["thread"]]
+            else:
+                running, waiting = live[:active], live[active:]
             taken = {st["slot"] for st in running if st.get("slot") is not None and st["slot"] < total}
             for st in running:
                 if st.get("slot") is None or st["slot"] >= total:
@@ -590,29 +609,48 @@ class Service:
             last = {k: dict(v) for k, v in self.slot_last.items()}
         reading = [i for i, (st, _) in by_slot.items() if st.get("first_token") is None]
         progress = getattr(self.engine, "progress", None)
+        console = getattr(self.engine, "console", None)
+        with self.status_lock:      # each slot's last request's start, for an idle slot's console figures
+            last_start = {}
+            for r in self.history:
+                if r.get("slot") is not None:
+                    last_start[r["slot"]] = r["time"]
         rows = []
         for i in range(total):
             held = dict(last.get(i, {}))
             bd = (getattr(self.engine, "slot_drafts", None) or {}).get(i)
             if bd and bd[2] >= held.get("at", 0):      # a batch slot's own counts, when newer than a solo request's
                 held.update(accepted=bd[0], offered=bd[1])
+            cons = console.slot(i, by_slot[i][0].get("started") if i in by_slot else last_start.get(i)) \
+                if console is not None else {"accept_pos": None, "accept_hist": None, "hit": None}
             row = {"id": i, "n_ctx": self.engine.max_context, "is_processing": i in by_slot, "state": "idle",
                    "api": None, "model": None, "tok_s": 0.0, "generated": 0, "max_tokens": None, "prompt_tokens": 0,
                    "prefill_done": 0, "reused": None, "ttft_s": None, "draft_len": None,
                    "ctx_used": held.get("ctx", 0), "drafts_offered": held.get("offered"),
-                   "drafts_accepted": held.get("accepted")}       # draft counts are the slot's last finished request's
+                   "drafts_accepted": held.get("accepted"),       # draft counts are the slot's last finished request's
+                   "started": None, "path": None, "prompt_ms": None,
+                   # the engine's own figures of the slot's current or last request (STATS)
+                   **cons}
+            if view:
+                row["ctx_used"] = view[i]["held"]
             if i in by_slot:
                 st, rate = by_slot[i]
                 prompt, gen = int(st.get("prompt_tokens") or 0), int(st.get("generated") or 0)
                 decoding = st.get("first_token") is not None
                 done = prompt if decoding else (min(progress[0], prompt) if progress and reading == [i] else None)
-                windows = st.get("windows") or 0
+                # the finished passes' windows (the engine's own) and the run in progress (counted from its BT lines)
+                windows = (st.get("windows") or 0) + (st.get("run_windows") or 0)
+                win_tokens = (st.get("window_tokens") or 0) + (st.get("run_tokens") or 0)
                 row.update(state="decoding" if decoding else "prefill", api=st.get("api"), model=st.get("model"),
                            tok_s=round(self._rate_of(st, rate), 1), generated=gen, max_tokens=st.get("max_tokens"),
                            prompt_tokens=prompt, prefill_done=done, ctx_used=prompt + gen, reused=st.get("reused"),
                            ttft_s=round(st["first_token"] - st["started"], 2) if decoding and st.get("started")
                            else None,
-                           draft_len=round(st.get("window_tokens", 0) / windows, 2) if windows else None)
+                           draft_len=round(win_tokens / windows, 2) if windows else None,
+                           started=st.get("started"), path=st.get("path"), prompt_ms=st.get("prompt_ms"),
+                           # a running request's own drafts (the engine's XSLOT counts), none before its first window
+                           drafts_offered=row.get("drafts_offered") if console is None or "drafts_offered" in cons else None,
+                           drafts_accepted=row.get("drafts_accepted") if console is None or "drafts_accepted" in cons else None)
             rows.append(row)
         return rows, queue
 
@@ -625,6 +663,7 @@ class Service:
             # parallel: generating while any slot decodes, though the newest request may still wait or read
             decoding = any(st.get("first_token") is not None for st, _ in self.live_reqs.values())
             hist = list(self.history)
+            totals = {"since": int(self.started_at), "requests": self.requests_done, **self.totals}
         busy = bool(s.get("busy"))
         if self.loading:
             state = "loading"
@@ -644,19 +683,33 @@ class Service:
                 "generated": s.get("generated") if busy else None,
                 "elapsed_s": round(time.time() - s["started"], 1) if busy and s.get("started") else None,
                 "tok_s": round(self._tok_s(), 1) if state == "generating" else None,
+                "phase": s.get("phase") if busy else None,
                 "prefill_tok_s_mean": getattr(self.engine, "prefill_tok_s_mean", None) if busy else None}
         info = dict(getattr(self.engine, "info", {}) or {})
         experts_total = info.get("spill_total")          # every routed (layer, expert) pair, on the SSD or not
         spill = spill_of(info)
+        cards, l3 = engine_facts(info)
         # a start under way reads 0; the last READY's context stands in until the new one arrives
         engine = {"model": self.model, "max_context": self.engine.max_context or getattr(self.engine, "known_ctx", 0), **info,
                   "spill": spill, "expert_total": experts_total if isinstance(experts_total, int) else None}
         tel = self.telemetry.snapshot() if getattr(self, "telemetry", None) else \
             {"now": {"gpus": []}, "history": {}, "static": {"gpus": []}}
         with self.status_lock:
+            self._drop_stale_best()
             best = {k: dict(v) for k, v in self.best.items()}
+        console = getattr(self.engine, "console", None)
         return {"engine": engine, "live": live, "requests": hist[::-1][:REQUESTS_SHOWN], "best": best,
-                "hardware": tel["now"], "hardware_static": tel["static"], "history": tel["history"]}
+                "experts_map": console.expert_map() if console is not None else None,
+                "totals": totals, "conversation": dict(getattr(self.engine, "conversation", None) or {}),
+                "hardware": hardware_view(tel["now"], tel["static"], info, cards, l3), "hardware_static": tel["static"],
+                "history": tel["history"]}
+
+    def _drop_stale_best(self) -> None:
+        """A best is a fact about the engine that produced it: a restarted engine (another model, other flags, a
+        crash) starts its own.  Call with status_lock held."""
+        gen = getattr(self.engine, "gen", self._best_gen)
+        if gen != self._best_gen:
+            self._best_gen, self.best = gen, {}
 
     def _note_best(self, r: dict) -> None:
         """Keep finished request `r` as the best decode or prefill when it is the fastest big enough one.
@@ -872,6 +925,14 @@ class Service:
                 s["windows"], s["window_tokens"] = windows()
             if s.get("first_token") is None:
                 s["first_token"] = time.time()
+                # the read time as the engine's last progress line has it; its DONE line gives the exact one later
+                progress = getattr(self.engine, "prompt_progress", None)
+                pp = (progress() or {}) if callable(progress) else {}
+                ms = pp.get("ms")
+                s["prompt_ms"] = round(ms, 1) if isinstance(ms, (int, float)) else s.get("prompt_ms")
+                # the reused prefix as the engine's RESUME line said it, until its DONE line gives it
+                if s.get("reused") is None and isinstance(pp.get("cache"), int):
+                    s["reused"] = min(pp["cache"], int(s.get("prompt_tokens") or pp["cache"]))
             (self.rate if rate is None else rate).append((time.time(), n))   # live rate window
             for ev in evs:
                 if ev.kind == "reasoning":
@@ -1036,6 +1097,7 @@ class Service:
                     with self.status_lock:
                         st.update(busy=True, phase="reading the prompt", prompt_tokens=len(ids),
                                   generated=0, started=time.time(), first_token=None, tool=None, tail="",
+                                  path=path, prompt_ms=None,
                                   max_tokens=max_new, slot=None, reused=None,
                                   api="anthropic" if path == "/v1/messages" else "openai",
                                   model=getattr(self.request_ctx, "model", None) or self.model)
@@ -1224,6 +1286,10 @@ class Service:
                             ssd_share = round(last["file_reads"] / routed, 3) if last.get("file_reads") and routed else None
                             seen = prompt_tokens_seen(len(ids), last)   # less than len(ids) when cancelled mid-read
                             self.requests_done += 1
+                            for key, add in (("prompt", seen), ("reused", last.get("reused") or 0), ("written", n),
+                                             ("prompt_ms", last.get("prompt_ms") or 0.0),
+                                             ("decode_ms", last.get("decode_ms") or 0.0)):
+                                self.totals[key] += add
                             if st.get("slot") is not None:
                                 self.slot_last[st["slot"]] = {"ctx": seen + n, "offered": last.get("drafts_offered"),
                                                               "accepted": last.get("drafts_accepted"), "at": time.time()}

@@ -44,8 +44,11 @@ read the vision projector inside it.
 
 ## The stats page
 
-The server's address serves a page, updated every second from `/metrics`, `/slots` and `/api/logs`: GPU load, power, VRAM and temperature,
-RAM and disk, decode and prefill rates with 60 s charts, slots, the newest requests, and the console lines.
+The server's address serves a page, updated every second from `/metrics`, `/slots` and `/api/logs`: decode, prefill and
+experts cards on top, then tabs for the newest requests, the slots, the hardware (GPU load, power, VRAM and temperature,
+RAM and disk) and the console lines. A totals panel sums tokens read, reused and written since the server started.
+The experts map grid needs an engine that reports per-expert lookups; without one the card shows the tiers and
+`no lookups reported`.
 
 ## Conversations on disk: `--conversation-cache-disk-mib`
 
