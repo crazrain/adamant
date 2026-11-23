@@ -36,7 +36,7 @@ if ($Help) {
 $fail = @()
 foreach ($f in @($orig,$patch,$pack,$ids)) { if (-not (Test-Path $f)) { $fail += "missing: $f" } }
 if (-not (Test-Path $prof)) { Say "warn: expert profile $prof missing - both sides place from scratch (still identical inputs)" }
-$running = @(Get-Process basalt -ErrorAction SilentlyContinue)
+$running = @(Get-Process -Name basalt* -ErrorAction SilentlyContinue)
 if ($running.Count -gt 0) {
     if ($DryRun) { Say "warn: basalt.exe is running (PID $($running.Id -join ',')) - take serving down before the real run" }
     else { $fail += "basalt.exe is running (PID $($running.Id -join ',')) - take serving down first" }

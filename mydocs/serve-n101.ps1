@@ -15,7 +15,7 @@ Say "engine $engine md5 $md5"
 
 # preconditions: nothing serving, port free
 $serving = @(Get-CimInstance Win32_Process -Filter "name='python.exe'" | Where-Object { $_.CommandLine -match 'serve\.server' })
-$engines = @(Get-Process basalt -ErrorAction SilentlyContinue)
+$engines = @(Get-Process -Name basalt* -ErrorAction SilentlyContinue)
 if ($serving.Count -gt 0 -or $engines.Count -gt 0) {
     Say "still serving (python serve.server $($serving.Count), basalt $($engines.Count)) - take serving down first"
     if (-not $DryRun) { exit 1 }
