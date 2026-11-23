@@ -68,7 +68,7 @@
 
 | 순 | 커밋 | 항목 | 유형 | 상태 |
 |---|---|---|---|---|
-| 1 | `5d129446` | PROBE adapt: 맞는 크기 free slot만 | 안전성 | 진행중 (후보 `basalt.c1.exe` 빌드됨, 게이트 대기) |
+| 1 | `5d129446` | PROBE adapt: 맞는 크기 free slot만 | 안전성 | **머지됨 `434ce3d2`** — 그리디 256토큰 동일 PASS, 오프라인 레이트 117.1→119.3(+1.9%, 노이즈), serve 경로 미호출 확정(python `PROBE` 0건) |
 | 2 | `0d6ce1e3` | AVX2 multi-token row task 12→8 | 속도 | 대기 |
 | 3 | `6370f0ba` | draft wait/JobRunner/adapt 스핀 50µs 후 yield | 속도 | 대기 |
 | 4 | `25420d2d` | IQ3_XXS CPU row gather (VNNI 확인됨) | 속도 | 대기 |
