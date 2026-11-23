@@ -1,7 +1,8 @@
 # MTP upstream 분석 (2026-11-22)
 
 질문: upstream(basalt/main)에 Qwen3.8 디코드 성능을 개선할 MTP 변경이 있는가.
-기준: merge-base `d2480d12` → `basalt/main`, 경로 `src/models/qwen4exp/decode/mtp/`, `include/basalt/models/qwen4exp/decode/`, `src/spec/draft_policy.cpp`, `include/basalt/spec/draft_policy.hpp`, 메시지 grep(mtp/draft/speculat).
+기준: merge-base `d2480d12` → `basalt/main` = `8ba264c0` (2026-11-20, 분석 시점 upstream HEAD),
+경로 `src/models/qwen4exp/decode/mtp/`, `include/basalt/models/qwen4exp/decode/`, `src/spec/draft_policy.cpp`, `include/basalt/spec/draft_policy.hpp`, 메시지 grep(mtp/draft/speculat).
 
 ## 실측된 현재 상태 (adamant, IQ3_XXS 서빙)
 
