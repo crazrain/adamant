@@ -137,6 +137,9 @@ sequence, and its output does not depend on the window width either.
 - **Exactness:** 275 prompts, 256 greedy tokens, `--spec 0` against `--spec 7`, tiers pinned. IQ3_XXS: 275 identical, 62,271 of 62,271
   logit rows bit-identical, 69.9% of drafts accepted, 183.9 to 319.8 tok/s. IQ3_S: 275 identical, 60,878 of 60,878 rows, 70.1% accepted,
   145.1 to 239.5 tok/s. Prompts are short (19 to 395 tokens); this is the decode path, not long context.
+- **Suffix drafter 8-gram index:** the drafter keeps a trigram table and an 8-gram table and proposes the longer match, so an old
+  quoted source that lost its trigram slots is still found. Proposals change; output does not (256 greedy tokens identical,
+  trigram-only vs 8-gram build, `--spec 4`).
 - **Forced windows:** teacher-forced at T 1, 3 and 7, the 5,100 per-row lines (IQ3_S, 20 chunks, base PPL 2.2883) are byte identical.
 - **Sampled requests** are drawn from the model's distribution, but the window length sets which random draw each position uses, so a
   seeded sampled reply can differ between window widths.
