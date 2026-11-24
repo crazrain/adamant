@@ -79,7 +79,20 @@ public:
     void observe_policy(bool from_sfx, int T, int a, int sfx_match, Clock::time_point round0) {
         runtime_.policy->observe(from_sfx, T, a, sfx_match,
                                  std::chrono::duration<double, std::milli>(Clock::now() - round0).count());
+        // Degenerate-repetition guard: a runaway repeats itself, so every window is accepted whole (a == T-1).
+        // Count the streak; past a floor of generated tokens a long streak stops the reply.  Normal replies end
+        // before the floor, so the guard never touches them.
+        const int64_t run = runtime_.o.degenerate_run, min = runtime_.o.degenerate_min;
+        if (run > 0 && min > 0) {
+            degen_run = (a == T - 1 && T >= 4) ? degen_run + 1 : 0;
+            if (degen_run >= run && produced_n > min && !degen_stop) {
+                degen_stop = true;
+                basalt::log::info("basalt serve", "degenerate repetition guard: stopped at %lld tokens (%lld whole windows)",
+                                  (long long) produced_n, (long long) degen_run);
+            }
+        }
     }
+    bool degenerate() const { return degen_stop; }
     void mark_loop_end() { basalt::core::decode_gaps().mark(17); }
     void shed_low() { runtime_.shed_if_low(); }
     void stamp_loop_end() { basalt::core::decode_events().stamp(2); }
@@ -139,6 +152,8 @@ private:
     std::vector<int32_t> win_b{};
     int n_chain{};
     double full_ema{};
+    int64_t degen_run{};   // consecutive whole-window accepts (the degenerate-repetition guard)
+    bool degen_stop{};     // the guard tripped: stop the reply
     bool pair_hint{};
     bool pair_req{};
     int64_t pair_runs{};

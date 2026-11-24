@@ -139,6 +139,8 @@ bin/basalt serve MODEL.basalt [--python PY] [options]
 | --- | --- | --- | --- | --- |
 | `spec` | engine | 整数 | 8（MTP），否则 0 | 至多 N 个 token 的校验窗口。`0` 或 `1` 关闭。 |
 | `suffix-draft` | engine | token | 3（`0` 表示只做 MTP） | 仅 Flash-Next。提示词查重：用至少 N 个 token 的更早重复填充窗口。 |
+| `degenerate-min` | engine | token | 4096（`0` 表示关闭） | 仅 Flash-Next。退化重复保护启动前需生成的 token 数。 |
+| `degenerate-run` | engine | 窗口 | 64 | 仅 Flash-Next。连续整窗接受达到该数即触发保护，将失控回复以 `length` 停止。 |
 | `mtp-max-t` | engine | 整数 | 0（= `spec`） | 仅 Flash-Next。限制 MTP 自身的窗口。 |
 | `mtp-window` | engine | cell | 32768（`0` 表示全部） | 仅 Flash-Next。drafter 只看最后 N 个 cell。 |
 | `relaxed-drafting` | engine（`[P]`） | `true` 或 0 到 1 | 关闭 | 仅 Flash-Next。**改变输出。** 采样时保留模型给出概率不低于 P 的 draft。贪婪、`logit_bias`、JSON 和工具调用保持精确。[精度](../precision/qwen38-flash-next.md#宽松起草) |

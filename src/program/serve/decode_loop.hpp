@@ -185,6 +185,9 @@ Flow Request::decode_loop(B& b) {
         }
         b.mark_loop_end();
         if (eos) { finish = "stop"; break; }
+        if constexpr (requires { b.degenerate(); }) {   // the model's degenerate-repetition guard tripped
+            if (b.degenerate()) { finish = "length"; break; }
+        }
         b.shed_low();
         if (runtime_.halted()) { finish = "cancel"; break; }
         x = outv[(size_t) keep - 1];
