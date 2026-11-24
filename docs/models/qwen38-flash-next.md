@@ -46,6 +46,10 @@ On when the pack has the MTP drafter. `--spec N` sets the window (default 8: the
 plain decoding's ([precision](../precision/qwen38-flash-next.md#drafting-does-not-change-output)). Structured output drafts best
 and prose least.
 
+A runaway reply that repeats itself is stopped by the degenerate-repetition guard (`--degenerate-min`, `--degenerate-run`):
+once a reply passes the token floor and keeps accepting whole windows, it ends as `length`. Normal replies end before the
+floor, so the guard never changes their output.
+
 ## Parallel slots
 
 `--parallel N` (1 to 8) serves N requests at once ([running](../running.md#concurrent-requests---parallel-n)).
