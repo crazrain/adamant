@@ -1,0 +1,43 @@
+From eb1ff2f51e1eb674e593ed04c7e1ad9192462d03 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=E1=84=8B=E1=85=B5=E1=84=89=E1=85=A5=E1=86=BC=E1=84=80?=
+ =?UTF-8?q?=E1=85=B3=E1=86=AB?= <sk.lee@nigc.co.kr>
+Date: Tue, 24 Nov 2026 20:17:02 +0900
+Subject: [PATCH] docs: note the degenerate-repetition guard in the model page
+
+---
+ docs/models/qwen38-flash-next.md    | 4 ++++
+ docs/zh/models/qwen38-flash-next.md | 3 +++
+ 2 files changed, 7 insertions(+)
+
+diff --git a/docs/models/qwen38-flash-next.md b/docs/models/qwen38-flash-next.md
+index 833ef0f3..634ee529 100644
+--- a/docs/models/qwen38-flash-next.md
++++ b/docs/models/qwen38-flash-next.md
+@@ -46,6 +46,10 @@ On when the pack has the MTP drafter. `--spec N` sets the window (default 8: the
+ plain decoding's ([precision](../precision/qwen38-flash-next.md#drafting-does-not-change-output)). Structured output drafts best
+ and prose least.
+ 
++A runaway reply that repeats itself is stopped by the degenerate-repetition guard (`--degenerate-min`, `--degenerate-run`):
++once a reply passes the token floor and keeps accepting whole windows, it ends as `length`. Normal replies end before the
++floor, so the guard never changes their output.
++
+ ## Parallel slots
+ 
+ `--parallel N` (1 to 8) serves N requests at once ([running](../running.md#concurrent-requests---parallel-n)).
+diff --git a/docs/zh/models/qwen38-flash-next.md b/docs/zh/models/qwen38-flash-next.md
+index 69a615d4..510efb94 100644
+--- a/docs/zh/models/qwen38-flash-next.md
++++ b/docs/zh/models/qwen38-flash-next.md
+@@ -46,6 +46,9 @@ pack 带 MTP drafter 时开启。`--spec N` 设置窗口（默认 8：最后一
+ 关闭。`--suffix-draft`（默认 3）还会用上下文里更早的一处重复来填满窗口。输出与纯解码完全一致
+ （[精度](../precision/qwen38-flash-next.md#起草不改变输出)）。结构化输出 draft 得最好，散文最差。
+ 
++自我重复的失控回复会被退化重复保护（`--degenerate-min`、`--degenerate-run`）停止：回复越过 token 下限后仍持续整窗接受时，
++即以 `length` 结束。正常回复在下限之前就已结束，因此保护不会改变它们的输出。
++
+ ## 并行槽位
+ 
+ `--parallel N`（1 到 8）同时服务 N 个请求（[运行](../running.md#并发请求--parallel-n)）。
+-- 
+2.54.0 (Apple Git-157)
+
