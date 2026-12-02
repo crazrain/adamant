@@ -117,8 +117,12 @@ int resident_load(Context& context) {
             // (kMaxAutoChunk) bounds the chunk, so the ceiling stops there too.
             const int64_t allow = src.resident_lent_slots() +
                                   (int64_t) (2 * basalt::platform::kPromptFileReadBytes / std::max<uint64_t>(1, basalt::kernels::cpu::expert_layout().max_blob));
-            auto_ceiling = std::max<int64_t>(8192, engine_local::biggest_chunk(std::min<int64_t>(auto_ceiling, kMaxAutoChunk),
-                                                                 [&](int64_t t) { return serve_loans::lend_slots(xcache, g, ss, t) <= allow; }));
+            const auto funded = [&](int64_t t) { return serve_loans::lend_slots(xcache, g, ss, t) <= allow; };
+            const int64_t cap = std::min<int64_t>(auto_ceiling, kMaxAutoChunk);
+            int64_t chunk_cap = engine_local::biggest_chunk(cap, funded);
+            const int64_t up = (cap + 255) / 256 * 256;   // the grid step above the ceiling, when the slots fund it
+            if (up > cap && funded(up)) chunk_cap = up;
+            auto_ceiling = std::max<int64_t>(8192, chunk_cap);
         }
         if (resident_ok) {
             if (o.serve) basalt::platform::watch_resident_ram(true, src.resident_bytes());
