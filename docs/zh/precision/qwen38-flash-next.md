@@ -41,6 +41,10 @@ gather 读取的 n-gram 表就是下载所带的 IQ4_NL 表，除非 `--ple-gguf
 gather，于是读取的行是 8-bit 而非 4.5-bit，而 pack 自己的行根本不会被读取。Q5_0 或 BF16 表也可以在那里读取；BF16
 行会精确地扩到 f32，所以 gather 得到的就是 checkpoint 自己的值，没有任何表舍入。
 
+选行的哈希（`offset[h] + hash % vocab[h]`）使用表自己的 GGUF 元数据里的 `qwen4exp.ple.head_vocab_sizes`、
+`.head_offsets` 和 `.layer_multipliers`。表的行数回答不了它的元数据所描述的行号时——大模型的 offset 配上了更小的表——
+在加载时拒绝，而不是越过表尾去读。
+
 ### 专家层级
 
 GPU 专家在每个层级上运行同样的 kernel，所以同一个专家在任一张卡上给出同样的位。CPU 专家用 ggml 的 `vec_dot_type`

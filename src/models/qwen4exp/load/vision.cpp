@@ -114,7 +114,14 @@ int vision(Context& context) {
             return 1;
         }
         ss.ple.w.conv1d_f16 = (const uint16_t*) wc->data;
-        ss.ple.consts = basalt::kernels::ple_artifact_consts();
+        // The pack's own hash constants: the row indices are `offset[h] + hash % vocab[h]`, and a pack's table
+        // is its own size. Flash-Next's (transcribed in `ple_artifact_consts`) are twice this pack's, and
+        // indexing with them reads other rows and past the end.
+        if (!ple_table.read_consts(ss.ple.consts, err)) {
+            basalt::log::error("basalt generate", "ple: %s (%s)", err.c_str(),
+                               (o.ple_gguf.empty() ? o.model : o.ple_gguf).c_str());
+            return 1;
+        }
         if (o.ple_delay_us > 0) ple_table.set_injected_delay_us(o.ple_delay_us);
         ss.ple.table = &ple_table;
         ss.ple.token = &ss.ple_token;

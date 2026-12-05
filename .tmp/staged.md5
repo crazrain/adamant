@@ -1,0 +1,12 @@
+6d886f1e1f7e30902becf6b904337cdc D:\study\ai\adamant-exp\q4chat\serve\frontend.py
+3002cdcf1c4305dcc62550f542794b3d D:\study\ai\adamant-exp\q4chat\serve\server.py
+3c69d12f07a33a6ec2917dcb20178d25 D:\study\ai\adamant-exp\q4chat\serve\service.py
+1566da8bc944113fbf2bc9544b16d730 D:\study\ai\adamant-exp\q4chat\serve\engine\modelfile.py
+b25164a98eb7048f01721f7a2a588b64 D:\study\ai\adamant-exp\q4chat\serve\models\qwen.py
+e3673459f2070a140cabc77fcf3e53c9 D:\study\ai\adamant-exp\q4chat\serve\models\qwen4.py
+94f4cef77b23d3df16127e361011e76c D:\study\ai\adamant-exp\q4chat\serve\models\qwen4_encoding.py
+6d748b38e5973cd3434c4009d392bcc5 D:\study\ai\adamant-exp\q4chat\serve\models\__init__.py
+1113cbca9545031b3c617130ff5d4eec D:\study\ai\adamant-exp\q4chat\serve\tests\test_parallel.py
+bc27ceb7a60515ec3728d92aa3124b2b D:\study\ai\adamant-exp\q4chat\serve\tests\test_qwen4_dialect.py
+681dc29eeee41203567ab45550c5e092 D:\study\ai\adamant-exp\q4chat\serve\tests\test_qwen4_encoder.py
+443676d094773165159ae3e8a26876ad D:\study\ai\adamant-exp\q4chat\serve\tests\fixtures\qwen4_golden.json

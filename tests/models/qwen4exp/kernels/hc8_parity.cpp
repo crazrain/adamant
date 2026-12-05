@@ -80,13 +80,13 @@ int main(int argc, char** argv) {
     std::printf("hc8_parity: geometry n_embd %d hc %d lr %d\n", N, HC, LR);
     // the reads dispatch on the shape a load picked from the pack; the flags are this test's pack, so pick it here
     int picked = -1;
-    for (int i = 0; i < models::qwen4exp::kShapeCount; ++i)
-        if (models::qwen4exp::kShapes[i].embd == N && models::qwen4exp::kShapes[i].lr == LR) picked = i;
+    for (int i = 0; i < basalt::models::qwen4exp::kShapeCount; ++i)
+        if (basalt::models::qwen4exp::kShapes[i].embd == N && basalt::models::qwen4exp::kShapes[i].lr == LR) picked = i;
     if (picked < 0) {
         std::fprintf(stderr, "hc8_parity: no built shape is %d wide with lr %d\n", N, LR);
         return 2;
     }
-    models::qwen4exp::active_shape_index_ref() = picked;
+    basalt::models::qwen4exp::active_shape_index_ref() = picked;
     const float EPS = 1e-6f;
     std::mt19937 rng(7);
     std::normal_distribution<float> nd(0.f, 1.f);

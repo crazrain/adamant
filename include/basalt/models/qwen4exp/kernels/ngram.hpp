@@ -55,7 +55,7 @@ inline constexpr int PLE_ROW_BYTES_Q8_0 = (PLE_HEAD_DIM / 32) * 34;       // 170
 inline constexpr int PLE_ROW_BYTES_BF16 = PLE_HEAD_DIM * 2;               // 320: a BF16 row, two bytes a value
 inline constexpr int PLE_ROW_BYTES_MAX = PLE_ROW_BYTES_BF16;
 
-/// The artifact's own hash constants, transcribed from the GGUF metadata:
+/// Flash-Next's hash constants, transcribed from its GGUF metadata:
 ///
 ///     layer_multipliers = [23703573157769, 20109073645365, 8052911324071]
 ///     head_vocab_sizes  = [20000003, 20000023, ...]          16 entries, NOT an arithmetic sequence
@@ -66,6 +66,10 @@ inline constexpr int PLE_ROW_BYTES_MAX = PLE_ROW_BYTES_BF16;
 /// differences are 20, 10, ...).  A selftest is free to use whatever constants it likes, but a PARITY test
 /// against the artifact must use these, and the difference is recorded because it is exactly the kind of
 /// thing that gets copied from the reference into an engine.
+///
+/// These are Flash-Next's: a pack's own table is half the size (10,000,019 per head, 160,003,584 rows), so
+/// the loader takes the constants from the pack's metadata (`PleTable::read_consts`), never from here.
+/// This copy is the parity test's reference and the check that a pack's arrays are its own.
 struct PleConsts {
     uint64_t mult[NGRAM_SIZE];
     uint64_t vocab[PLE_N_HEADS];
@@ -189,6 +193,17 @@ public:
     int head_dim() const;
     /// "IQ4_NL", "Q5_0", "Q8_0" or "BF16".
     const char* format() const;
+
+    /// The open file's own hash constants, read from its GGUF metadata:
+    /// `qwen4exp.ple.layer_multipliers`, `.head_vocab_sizes`, `.head_offsets`.
+    ///
+    /// The row indices are `offset[h] + hash % vocab[h]`, so these arrays decide which row of THIS table each
+    /// head reads. They are the model's own - Flash-Next's are twice the size - and using another model's
+    /// lands in the wrong rows and past the table's end, which adds a plausible-looking vector to layer 1.
+    ///
+    /// False with a reason when a key is missing, an array is not 16 (or 3) entries, the offsets are not the
+    /// running sum of the vocab sizes, or the table is shorter than the sum.
+    bool read_consts(PleConsts& out, std::string& err) const;
 
     /// 16 row indices -> 2560 floats.  The gathered rows are flattened HEAD-SLOWEST: row h's 160 values
     /// occupy `out[h*160, (h+1)*160)`, which is what `ggml_get_rows` does and what makes the result a plain

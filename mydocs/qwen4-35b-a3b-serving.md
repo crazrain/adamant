@@ -5,6 +5,8 @@
 
 원문 근거: basalt `main` = `dd47fbf9`, adamant `main` = `f017f761`, 포크 지점 `d2480d12`.
 
+출력 품질 문제의 원인과 수리는 [Qwen4 품질: 채팅 프로토콜 선언 결함](qwen4-35b-a3b-quality.md).
+
 ## 결론
 
 | 항목 | 판정 |
@@ -255,6 +257,29 @@ basalt의 커밋 단위 그대로. 폭이 다른 커널 가족은 아직 adamant
 
 - kMoe(2048)의 256-폭 indexer scorer: adamant의 indexer는 128폭 사본만 있다. 2048 팩의 indexer 폭이 256이면 게이트가 배정 전에 거부한다.
 - fp4 KV, video 경로: adamant에 해당 모드/입력이 없다.
+
+## 붕괴의 원인: PLE 해시 상수 (2026-12-06)
+
+증상은 생성 시작 후 토큰 반복(`thinking repeated one token 256 times`, `!` 더미)이고 spec 0/8·그리디 모두 동일했다.
+
+| | 팩(Qwen4-35B-A3B) | 엔진이 쓰던 값(Flash-Next) |
+|---|---|---|
+| PLE 표 | `per_layer_token_embd.weight` Q8_0 `[128, 160003584]` | `PLE_TABLE_ROWS = 320001536` |
+| `head_vocab_sizes` 합 | 160,003,086 (헤드당 약 1000만) | 320,001,536 (헤드당 약 2000만) |
+| `head_offsets` 최대 | 150,002,747 | 300,001,275 |
+| `layer_multipliers` | `[23703573157769, 20109073645365, 8052911324071]` | 동일 |
+
+행 인덱스는 `offset[h] + hash % vocab[h]`다. 엔진은 `ple_artifact_consts()`의 Flash-Next 값으로 1.6억 행 표를 인덱스해
+표 밖·엉뚱한 행을 읽었고, 그 값이 layer 1에 더해진다(`ple.layers = [1]`). dense 경로는 멀쩡하니 문장은 시작하고 PLE가 개입하면서 무너진다.
+PLE 표 파일은 필요 없다 — 표는 팩 안의 텐서이고, `--ple-gguf`가 없으면 엔진이 모델 파일에서 연다.
+
+Swift(Flash-Next) 팩 실측: `head_offsets`가 하드코딩본과 완전 동일, 표 320,001,536행 ≥ 합 320,001,446.
+그래서 메타데이터에서 읽어도 Swift는 같은 값을 받고 **비트 동일**이다.
+
+고친 것: `PleTable::read_consts`가 팩 메타데이터에서 `layer_multipliers`·`head_vocab_sizes`·`head_offsets`를 읽고,
+오프셋이 어휘 크기의 running sum인지, 표 행 수가 그 합 이상인지 검사한다. 어긋나면 서빙을 거부한다(조용한 붕괴 대신 원인 문구).
+로더(`src/models/qwen4exp/load/vision.cpp`)가 그 값을 쓰고 `ple_artifact_consts()`는 parity 테스트의 참조로만 남는다.
+테스트: `ple_reader_test --selftest`의 `read_consts_check` — 자체 값 복원, 표 1행 부족 거부, running sum 아닌 오프셋 거부, 메타데이터 없음 거부.
 
 ## 관련 문서
 

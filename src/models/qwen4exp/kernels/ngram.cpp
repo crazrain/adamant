@@ -139,6 +139,11 @@ struct PleTable::Impl {
     uint8_t prefetch_raw[kMaxPrefetch][PLE_N_HEADS * PLE_ROW_BYTES_MAX] = {};
     uint32_t rb = PLE_ROW_BYTES;      // bytes per row
     int hd = PLE_HEAD_DIM;            // values per row: the table's own (n_embd / 16)
+    // The file's hash constants, read during `open`: Direct mode releases the GGUF parse, so they have to be
+    // taken while it is alive.
+    PleConsts consts{};
+    bool have_consts = false;
+    std::string consts_err;
     void decode(const uint8_t* row, float* out160) const {
         switch (fmt) {
         case PleFormat::Q5_0:
@@ -159,6 +164,10 @@ PleTable::~PleTable() { close(); delete impl_; }
 bool PleTable::open(const std::string& gguf_path, std::string& err) {
     return open(gguf_path, err, PleIoOptions{});
 }
+
+namespace {
+bool parse_consts(const GgufFile& f, uint64_t n_rows, PleConsts& out, std::string& err);
+}  // namespace
 
 bool PleTable::open(const std::string& gguf_path, std::string& err, const PleIoOptions& io) {
     close();
@@ -224,6 +233,9 @@ bool PleTable::open(const std::string& gguf_path, std::string& err, const PleIoO
         close();
         return false;
     }
+    // The hash constants are the file's own. Direct mode releases the parse below, so read them while it lives;
+    // a file that carries none is not an open failure, the loader decides what to make of that.
+    if (parse_consts(*impl_->file, impl_->n_rows, impl_->consts, impl_->consts_err)) impl_->have_consts = true;
     if (io.mode == PleIo::Direct) {
         // The parse above is the validated source of the offset; the mapping itself is not kept, so no page of
         // the table can enter this process's working set or the file cache through it.
@@ -312,6 +324,9 @@ void PleTable::close() {
     impl_->rb = PLE_ROW_BYTES;
     impl_->hd = PLE_HEAD_DIM;
     impl_->fmt = PleFormat::IQ4_NL;
+    impl_->have_consts = false;
+    impl_->consts = PleConsts{};
+    impl_->consts_err.clear();
 }
 
 bool PleTable::is_open() const { return impl_->data != nullptr || impl_->reader.is_open(); }
@@ -328,6 +343,66 @@ PleIo PleTable::mode() const { return impl_->mode; }
 uint64_t PleTable::rows() const { return impl_->n_rows; }
 int PleTable::head_dim() const { return impl_->hd; }
 uint64_t PleTable::bytes_read() const { return impl_->bytes_read; }
+
+namespace {
+bool meta_u64_array(const GgufFile& f, const char* key, int want, uint64_t* out, std::string& err) {
+    const MetaValue* v = f.get(key);
+    if (v == nullptr) {
+        err = std::string("the n-gram table's metadata has no ") + key;
+        return false;
+    }
+    if (v->type != MetaType::ARRAY || (int) v->items.size() != want) {
+        err = std::string(key) + " is not an array of " + std::to_string(want) + " values";
+        return false;
+    }
+    for (int i = 0; i < want; ++i) {
+        if (!v->items[i].is_num()) {
+            err = std::string(key) + " has a non-numeric entry";
+            return false;
+        }
+        out[i] = v->items[i].u;
+    }
+    return true;
+}
+
+// The file's own hash constants, and the check that its table can answer the row indices they produce.
+bool parse_consts(const GgufFile& f, uint64_t n_rows, PleConsts& out, std::string& err) {
+    if (!meta_u64_array(f, "qwen4exp.ple.layer_multipliers", (int) NGRAM_SIZE, out.mult, err) ||
+        !meta_u64_array(f, "qwen4exp.ple.head_vocab_sizes", PLE_N_HEADS, out.vocab, err) ||
+        !meta_u64_array(f, "qwen4exp.ple.head_offsets", PLE_N_HEADS, out.offset, err))
+        return false;
+    // The heads lie end to end in the table, so the offsets are the running sum of the vocab sizes. A table
+    // that is shorter than that sum cannot answer the highest row index the hash produces.
+    uint64_t sum = 0;
+    for (int h = 0; h < PLE_N_HEADS; ++h) {
+        if (out.vocab[h] == 0) {
+            err = "qwen4exp.ple.head_vocab_sizes has a zero entry";
+            return false;
+        }
+        if (out.offset[h] != sum) {
+            err = "qwen4exp.ple.head_offsets[" + std::to_string(h) + "] is " + std::to_string(out.offset[h]) +
+                  ", the running sum of the vocab sizes is " + std::to_string(sum);
+            return false;
+        }
+        sum += out.vocab[h];
+    }
+    if (n_rows < sum) {
+        err = "the n-gram table has " + std::to_string(n_rows) + " rows, its metadata's heads need " +
+              std::to_string(sum) + ": the table is not this model's";
+        return false;
+    }
+    return true;
+}
+}  // namespace
+
+bool PleTable::read_consts(PleConsts& out, std::string& err) const {
+    if (impl_->have_consts) {
+        out = impl_->consts;
+        return true;
+    }
+    err = impl_->consts_err.empty() ? std::string("the n-gram table carries no PLE metadata") : impl_->consts_err;
+    return false;
+}
 
 void PleTable::read_row(uint32_t row, float* out160) const {
     if (impl_->mode == PleIo::Direct && impl_->reader.is_open()) {

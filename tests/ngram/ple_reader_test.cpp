@@ -419,6 +419,93 @@ int warm_rows_check(const std::string& dir) {
 
 }  // namespace
 
+// A GGUF whose PLE metadata arrays are its own: read_consts returns them, and a table that cannot answer the
+// row indices its metadata describes (too short, offsets that are not the running sum, no metadata at all) is
+// refused. The row index is `offset[h] + hash % vocab[h]`, so a mismatch is not a wrong row, it is a row the
+// table does not have.
+int read_consts_check(const std::string& dir) {
+    constexpr uint64_t kVocab = 1000;
+    constexpr uint64_t kSum = kVocab * k::PLE_N_HEADS;   // 16,000 rows
+    auto write = [&](const std::string& path, uint64_t n_rows, bool meta, bool offsets_ok) {
+        std::vector<uint8_t> b;
+        put<uint32_t>(b, 0x46554747u);   // "GGUF"
+        put<uint32_t>(b, 3);
+        put<uint64_t>(b, 1);             // tensors
+        put<uint64_t>(b, meta ? 3 : 0);  // metadata
+        auto kv_array = [&](const char* k, const std::vector<uint64_t>& v) {
+            put<uint64_t>(b, std::strlen(k));
+            b.insert(b.end(), k, k + std::strlen(k));
+            put<uint32_t>(b, 9);         // ARRAY
+            put<uint32_t>(b, 10);        // of U64
+            put<uint64_t>(b, v.size());
+            for (uint64_t x : v) put<uint64_t>(b, x);
+        };
+        if (meta) {
+            std::vector<uint64_t> vocab(k::PLE_N_HEADS, kVocab), offs;
+            for (int h = 0; h < k::PLE_N_HEADS; ++h) offs.push_back((uint64_t) h * kVocab + (offsets_ok ? 0 : (h ? 1 : 0)));
+            kv_array("qwen4exp.ple.layer_multipliers", {1ull, 2ull, 3ull});
+            kv_array("qwen4exp.ple.head_vocab_sizes", vocab);
+            kv_array("qwen4exp.ple.head_offsets", offs);
+        }
+        const std::string name = "per_layer_token_embd.weight";
+        put<uint64_t>(b, name.size());
+        b.insert(b.end(), name.begin(), name.end());
+        put<uint32_t>(b, 2);
+        put<uint64_t>(b, k::PLE_HEAD_DIM);
+        put<uint64_t>(b, n_rows);
+        put<uint32_t>(b, 8);             // Q8_0
+        put<uint64_t>(b, 0);
+        b.resize((b.size() + 31) / 32 * 32);
+        for (uint64_t r = 0; r < n_rows; ++r)
+            for (int blk = 0; blk < k::PLE_HEAD_DIM / 32; ++blk) {
+                put<uint16_t>(b, 0x2800);
+                for (int i = 0; i < 32; ++i) put<uint8_t>(b, (uint8_t) (r + i));
+            }
+        std::ofstream(path, std::ios::binary).write((const char*) b.data(), (std::streamsize) b.size());
+    };
+    std::string err;
+    k::PleConsts c{};
+    {
+        const std::string p = dir + "/ple_consts_selftest.gguf";
+        write(p, kSum, true, true);
+        k::PleTable t;
+        CHECK(t.open(p, err), "open: %s", err.c_str());
+        CHECK(t.read_consts(c, err), "read_consts: %s", err.c_str());
+        CHECK(c.mult[0] == 1ull && c.mult[2] == 3ull, "multipliers: %llu %llu",
+              (unsigned long long) c.mult[0], (unsigned long long) c.mult[2]);
+        CHECK(c.vocab[0] == kVocab && c.vocab[k::PLE_N_HEADS - 1] == kVocab, "vocab: %llu",
+              (unsigned long long) c.vocab[0]);
+        CHECK(c.offset[0] == 0ull && c.offset[k::PLE_N_HEADS - 1] == (k::PLE_N_HEADS - 1) * kVocab,
+              "offsets: %llu", (unsigned long long) c.offset[k::PLE_N_HEADS - 1]);
+    }
+    {
+        const std::string p = dir + "/ple_consts_short_selftest.gguf";
+        write(p, kSum - 1, true, true);   // one row short of the sum
+        k::PleTable t;
+        CHECK(t.open(p, err), "open short: %s", err.c_str());
+        CHECK(!t.read_consts(c, err) && err.find("not this model's") != std::string::npos,
+              "a short table was accepted: %s", err.c_str());
+    }
+    {
+        const std::string p = dir + "/ple_consts_offsets_selftest.gguf";
+        write(p, kSum, true, false);      // offsets are not the running sum
+        k::PleTable t;
+        CHECK(t.open(p, err), "open offsets: %s", err.c_str());
+        CHECK(!t.read_consts(c, err) && err.find("head_offsets") != std::string::npos,
+              "offsets that are not the running sum were accepted: %s", err.c_str());
+    }
+    {
+        const std::string p = dir + "/ple_consts_nometa_selftest.gguf";
+        write(p, kSum, false, true);      // no PLE metadata at all
+        k::PleTable t;
+        CHECK(t.open(p, err), "open nometa: %s", err.c_str());
+        CHECK(!t.read_consts(c, err) && err.find("metadata has no") != std::string::npos,
+              "a table with no metadata was accepted: %s", err.c_str());
+    }
+    std::printf("PleTable::read_consts: %s\n", g_fail ? "FAILED" : "OK");
+    return g_fail ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
     std::string gguf, dir = std::filesystem::temp_directory_path().string(), tokens;
     int rows = 20000;
@@ -449,7 +536,9 @@ int main(int argc, char** argv) {
         const int r320 = selftest(dir, k::PLE_ROW_BYTES_BF16);
         const int q8 = q8_decode_check();
         const int warm = warm_rows_check(dir);
-        return r90 != 0 ? r90 : r110 != 0 ? r110 : r170 != 0 ? r170 : r320 != 0 ? r320 : q8 != 0 ? q8 : warm;
+        const int consts = read_consts_check(dir);
+        return r90 != 0 ? r90 : r110 != 0 ? r110 : r170 != 0 ? r170 : r320 != 0 ? r320 : q8 != 0 ? q8
+               : warm != 0 ? warm : consts;
     }
     if (!gguf.empty()) return real(gguf, rows, tokens, inflight, direct_first, direct_only, stress_secs);
     std::fprintf(stderr, "nothing to do\n");

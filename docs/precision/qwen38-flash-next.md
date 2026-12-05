@@ -41,6 +41,10 @@ The n-gram table the gather reads is the IQ4_NL table the download ships, unless
 table then serves the gather, so the rows read are 8-bit rather than 4.5-bit while the rows of the pack are not read at all. A Q5_0 or
 a BF16 table reads there too; a BF16 row widens to f32 exactly, so the gather is the checkpoint's own values with no table rounding.
 
+The hash that picks the rows (`offset[h] + hash % vocab[h]`) uses the table's own `qwen4exp.ple.head_vocab_sizes`, `.head_offsets` and
+`.layer_multipliers` from its GGUF metadata. A table whose rows cannot answer the row indices its metadata describes — a smaller table
+under a larger model's offsets — is refused at load, not read past its end.
+
 ### Expert tiers
 
 GPU experts run the same kernels on every tier, so an expert gives the same bits on either card. CPU experts quantize activations with
