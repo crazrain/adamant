@@ -12,11 +12,12 @@ int model(Context& context) {
     auto& rope_cfg = *context.rope_cfg;
     auto& err = *context.err;
 
-    basalt::core::ModelGeometry g;   // the model file's metadata sets it here; the load's gate has already picked the shape from it
+    basalt::core::ModelGeometry g;   // the model file's metadata sets it here, and the shape the kernels run on is picked from it
     {
         const basalt::GgufFile pack_meta(o.native_shards.front());
         const std::string refused = geometry_from_meta(pack_meta, g);
         if (!refused.empty()) return fatal_start_error(o.model + ": " + refused);
+        select_shape(g);
     }
     int64_t K = 10;
     // THE ROPE CONFIG RESOLVES HERE, BEFORE ANY WEIGHT MOVES - the CLI and the model file have both spoken,
