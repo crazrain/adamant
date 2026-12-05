@@ -32,8 +32,9 @@ namespace {
 void ck(cudaError_t e, const char* w) {
     if (e != cudaSuccess) { std::fprintf(stderr, "%s: %s\n", w, cudaGetErrorString(e)); std::exit(2); }
 }
-constexpr int n_in = 2560, bpr = n_in / 32, blk = 34;
-constexpr size_t rb = (size_t) bpr * blk;   // bytes per row
+// The head's width: a pack's own (`--n-in`), and the Q8_0 block's bytes.
+static int n_in = 2560, bpr = 2560 / 32, blk = 34;
+static size_t rb = (size_t) bpr * blk;   // bytes per row
 
 // row r of a Q8_0 head, dequantized
 void dequant(const std::vector<uint8_t>& hw, int64_t r, std::vector<float>& out) {
@@ -60,8 +61,17 @@ void dequant_x(const std::vector<uint8_t>& hx, std::vector<double>& out) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    const int rows = argc > 1 ? std::atoi(argv[1]) : 248320;
-    const int trials = argc > 2 ? std::atoi(argv[2]) : 400;
+    int rows = 248320, trials = 400, pos = 0;
+    for (int i = 1; i < argc; ++i) {
+        if (!std::strcmp(argv[i], "--n-in") && i + 1 < argc) { n_in = std::atoi(argv[++i]); continue; }
+        if (pos == 0) rows = std::atoi(argv[i]);
+        else trials = std::atoi(argv[i]);
+        ++pos;
+    }
+    bpr = n_in / 32;
+    rb = (size_t) bpr * blk;
+    const bool planes = k::q80p_supported(n_in, 1);   // the plane head is built for one width; the engine gates on this
+    std::printf("head geometry n_in %d rows %d trials %d planes %s\n", n_in, rows, trials, planes ? "yes" : "no");
     const int nbase = std::min(rows / 2, 40525), nctx = 512, nsub = nbase + nctx;
     std::mt19937 rng(8);
     std::normal_distribution<float> nd(0.f, 1.f);
@@ -101,8 +111,10 @@ int main(int argc, char** argv) {
     ck(cudaMalloc(&wgp, (size_t) nsub * rb), "wgp");
     ck(cudaMemcpyAsync(wp, w, hw.size(), cudaMemcpyDeviceToDevice, s), "wp copy");
     ck(cudaMemcpyAsync(wgp, wg, (size_t) nsub * rb, cudaMemcpyDeviceToDevice, s), "wgp copy");
-    k::q80p_pack(wp, rows, s);
-    k::q80p_pack(wgp, nsub, s);
+    if (planes) {
+        k::q80p_pack(wp, rows, s);
+        k::q80p_pack(wgp, nsub, s);
+    }
     float* x = nullptr;
     void* xq = nullptr;
     float *y0 = nullptr, *y1 = nullptr, *y2 = nullptr;
@@ -128,7 +140,7 @@ int main(int argc, char** argv) {
             k::native_quantize_q8_1(x, xq, n_in, 1, s);
             k::native_mmvq(8, wg, xq, y0, n_in, nsub, 1, s);
             k::native_q8_0_mmvq_stream(wg, xq, y1, n_in, nsub, s);
-            k::q80_mmvq_rows(wp, d_map, xq, y2, n_in, nsub, s);
+            if (planes) k::q80_mmvq_rows(wp, d_map, xq, y2, n_in, nsub, s);
             ck(cudaStreamSynchronize(s), "sync");
             ck(cudaMemcpy(a.data(), y0, a.size() * 4, cudaMemcpyDeviceToHost), "a");
             ck(cudaMemcpy(b.data(), y1, b.size() * 4, cudaMemcpyDeviceToHost), "b");
@@ -136,12 +148,13 @@ int main(int argc, char** argv) {
             ck(cudaMemcpy(hxq.data(), xq, hxq.size(), cudaMemcpyDeviceToHost), "xq");
             dequant_x(hxq, xd);
             for (int i = 0; i < nsub; ++i) {
-                bad += std::memcmp(&a[(size_t) i], &c[(size_t) i], 4) != 0 || std::memcmp(&a[(size_t) i], &b[(size_t) i], 4) != 0;
+                bad += std::memcmp(&a[(size_t) i], &b[(size_t) i], 4) != 0 ||
+                       (planes && std::memcmp(&a[(size_t) i], &c[(size_t) i], 4) != 0);
                 if (i % 41 != 0) continue;   // the CPU reference on a sample of rows
                 dequant(hw, gmap[(size_t) i], dq);
                 double ref = 0, mag = 0;
                 for (int j = 0; j < n_in; ++j) { ref += (double) dq[(size_t) j] * xd[(size_t) j]; mag += std::fabs((double) dq[(size_t) j] * xd[(size_t) j]); }
-                const double e = std::fabs((double) c[(size_t) i] - ref);
+                const double e = std::fabs((double) (planes ? c[(size_t) i] : b[(size_t) i]) - ref);
                 max_abs = std::max(max_abs, e);
                 max_rel = std::max(max_rel, e / std::max(1e-30, mag));
             }
@@ -150,6 +163,11 @@ int main(int argc, char** argv) {
                     "(%d differ); CPU reference max abs %.3e, max rel (to the sum of |terms|) %.3e\n",
                     nsub, rows, (int) std::count(map.begin(), map.end(), -1), bad ? "FAIL" : "bitwise", bad, max_abs, max_rel);
         if (bad || max_rel > 1e-5) fail = 1;
+    }
+    if (!planes) {
+        std::printf("n_in %d: the plane head is not supported (q80p_supported is width-specific); the plain and the "
+                    "streamed Q8_0 head checked against the CPU reference\n", n_in);
+        return fail;
     }
     // 2. the 2-bit copy through the map against the copy from the gathered rows (rows without a token excepted)
     void *pa = nullptr, *pb = nullptr, *scratch = nullptr;
