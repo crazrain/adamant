@@ -1,4 +1,5 @@
-// Included once per built shape. Q4_NS and Q4_SHAPE are defined by the includer.
+// gdn_chunked_body.inc - the kernels of gdn_chunked.cu, included once per shape:
+// Q4_NS is the namespace the copy lives in and Q4_SHAPE the shape its constants come from (models/qwen4exp/shape.hpp).
 namespace Q4_NS {
 namespace {
 
@@ -355,7 +356,6 @@ __global__ void __launch_bounds__(NTH, 2) gdn_chunk_kernel(float* __restrict__ s
 
 // the output norm over a head's 128 columns, into the FP16 copy the out projection reads
 __device__ __forceinline__ float sigm(float x) { return 1.0f / (1.0f + __expf(-x)); }
-template <bool SILU>
 __global__ void __launch_bounds__(S) gdn_out_norm_kernel(const float* __restrict__ z, const float* __restrict__ gamma,
                                                          float eps, const float* __restrict__ y,
                                                          uint16_t* __restrict__ y16) {
@@ -370,9 +370,7 @@ __global__ void __launch_bounds__(S) gdn_out_norm_kernel(const float* __restrict
     if ((col & 31) == 0) wsum[col >> 5] = sp;
     __syncthreads();
     const float ss = wsum[0] + wsum[1] + wsum[2] + wsum[3];
-    const float gz = z[t * HV * S + head * S + col];
-    const float gmul = SILU ? gz / (1.0f + __expf(-gz)) : sigm(gz);
-    const float v = oc * rsqrtf(ss / (float) S + eps) * gamma[col] * gmul;
+    const float v = oc * rsqrtf(ss / (float) S + eps) * gamma[col] * sigm(z[t * HV * S + head * S + col]);
     y16[at] = __half_as_ushort(__float2half_rn(v));
 }
 
@@ -392,8 +390,7 @@ uint64_t gdn_work_bytes(int64_t T) {
 }
 
 void gdn_recurrence(float* state, const float* h, const float* gate, const float* beta, const float* z,
-                    const float* gamma, float eps, void* work, float* y, uint16_t* y16, int64_t T, void* stream,
-                    bool silu) {
+                    const float* gamma, float eps, void* work, float* y, uint16_t* y16, int64_t T, void* stream) {
     if (T > 0) {
         const cudaStream_t s = (cudaStream_t) stream;
         const int chunks = (int) ((T + CK - 1) / CK);
@@ -414,12 +411,7 @@ void gdn_recurrence(float* state, const float* h, const float* gate, const float
             attr[dev].store(true, std::memory_order_release);
         }
         gdn_chunk_kernel<<<HV * (S / DV), NTH, sizeof(ChunkShared), s>>>(state, h, qk, ctl, y, (int) T);
-        if (silu)
-            gdn_out_norm_kernel<true><<<dim3((unsigned) T, HV), S, 0, s>>>(z, gamma, eps, y, y16);
-        else
-            gdn_out_norm_kernel<false><<<dim3((unsigned) T, HV), S, 0, s>>>(z, gamma, eps, y, y16);
+        gdn_out_norm_kernel<<<dim3((unsigned) T, HV), S, 0, s>>>(z, gamma, eps, y, y16);
     }
     check("gdn_recurrence");
-}
-
 }  // namespace Q4_NS
