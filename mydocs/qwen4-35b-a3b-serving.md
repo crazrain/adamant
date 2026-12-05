@@ -199,9 +199,48 @@ adamant는 `</think>`에서 펜스 상태를 지운다. 그 케이스는 테스�
 
 커밋: `e47c209d`(C++ 기하학), `0b1ac4f5`(채팅 프로토콜).
 
+## PLE 2048 포팅 완료 (2026-12-05)
+
+팩 메타 실측: `general.architecture = qwen4exp`, hidden 2048, `qwen4exp.embedding_length_per_layer_input = 128`
+(= 2048/16), `qwen4exp.ple.layers = [1]`, 전문가 FF 512. 즉 PLE는 이 팩에 있고 16행 × 128 = 2048 벡터다.
+
+시도 결과 엔진이 시작에서 막았다. `src/models/qwen4exp/load/qfn_run.cpp:244`가 `shape_is_flash()`가
+아닌 팩을 "(2048, 16, 32, 128, 512, 256) is not compiled in"으로 거부한다. 이 게이트는 adamant 쪽
+코드이고 basalt `main`에는 없다. 원인은 실제 커널 쪽에 있다 — adamant의 PLE 커널·테이블은
+2560/160을 컴파일 상수로 쓰고 있었다.
+
+basalt `9a084cc5`(per-layer embeddings at a 2048 hidden size, 22파일 +499/−434)를 포팅했다.
+
+| 커밋 | 내용 |
+|---|---|
+| `8dff8c11` | `native_ple_postops.cu`의 커널 본문을 `native_ple_postops_body.inc`로 옮기고 숨은 크기별로 두 번 인스턴스화(2560·2048). `.cu`는 디스패치만 남고, `kShapes`에 사본 없는 폭이 늘면 `static_assert`가 빌드를 막는다 |
+| `666d48ed` | n-gram 테이블의 행 폭을 팩에서 받는다(GGUF `ne0`, 32의 배수·최대 160). `PleTable::head_dim()`이 그 폭을 알리고 gather는 16행 × 그 폭을 쓴다. 로드에서 행 폭이 히든 크기가 아니면 거부 |
+| `21bd97e3` | PLE 블록의 폭(`n_embd`, 하이퍼커넥트 4·`n_embd`)을 액티브 셰이프에서 받는다. 히스토리 전진은 폭을 커널 인자로 받고 스크래치·세션 레이아웃이 같은 값을 따른다 |
+
+`meta.hpp`의 폭 게이트(`ple_dim * 16 == n_embd`, 2560·2048)와 `meta_test.cpp`의 핀은 이미 있어서
+그 부분은 그대로 뒀다. 테스트는 기본 셰이프(Flash-Next)에서 도므로 `NG_N_EMBD`·`PLE_HEAD_DIM`
+상수를 계속 쓴다 — 액티브 셰이프 기본값이 2560이라 런타임 값과 일치한다.
+
+### 남은 것 (2048 팩을 띄우려면)
+
+basalt의 커밋 단위 그대로. 폭이 다른 커널 가족은 아직 adamant가 단수 인스턴스다.
+
+| basalt 커밋 | 대상 | 크기 |
+|---|---|---|
+| `9a0d6dc9` | QSA 어텐션·인덱서·gate/residual 6종을 양쪽 폭으로(`*_body.inc` 6개 + `qsa_select_wide.cu`) | 17파일 +4155/−3820 |
+| `ca1c1dfa` | 드래프터 전문가를 2048/512로(`s2_expert_grouped_body.inc`) | 6파일 +990/−922 |
+| `14ce5c12` | fused 하이퍼커넥트 리드를 2048로(`hc_fused_a3b.cu`) | 8파일 +71/−14 |
+| `53535088` | Qwen4 비전 프로세서(`vision_geometry.hpp`) | 8파일 +70/−9 |
+
+다 끝나면 `qfn_run.cpp:244` 게이트를 풀어야 한다. PLE만으로는 팩이 뜨지 않는다.
+
+### 검증 상태
+
+- 빌드: Windows(`D:\study\ai\adamant-ple` 워크트리, VS 2022·cuda 89)에서 `basalt` 타깃만. 실행하지 않는다.
+- 그리디 A/B(2560 경로 수치 불변)는 빌드 후 `ab-*.bat`으로. 2048 경로는 게이트가 열리기 전까지 실측 불가.
+
 ## 관련 문서
 
-- [perf-bench-20261128](perf-bench-20261128.md) — 리저브·컨텍스트 A/B와 엘라스틱 KV 기전
 - [perf-priorities-20261123](perf-priorities-20261123.md) — 19항목 우선순위와 채택/거부 판정
 - [upstream-porting-plan](upstream-porting-plan.md) · [upstream-triage-20261123](upstream-triage-20261123.md)
 - basalt 쪽 원문: `docs/models/qwen4-35b-a3b.md`, `docs/models/qwen4-moe.md`,
