@@ -20,6 +20,7 @@
 //      Asserted as a property, not as a value, because that is what the source comment claims.
 #include "basalt/models/qwen4exp/kernels/gr.hpp"
 #include "basalt/models/qwen4exp/kernels/fused_gr.hpp"
+#include "basalt/models/qwen4exp/shape.hpp"
 
 #include <cuda_runtime.h>
 
@@ -252,10 +253,26 @@ int scalar_activation_contract() {
     return bad;
 }
 
+// The widths `fused_multi_lds_parity` runs at: a pack's own, set from the flags; the defaults are Flash-Next's.
+static int g_gr_n = 2560, g_gr_lr = 320;
+
 int fused_multi_lds_parity(const float* d_norm, const uint16_t* d_down, const uint16_t* d_up,
                            const uint16_t* d_inject, float eps) {
     using namespace basalt::kernels;
-    constexpr int N = 2560, HC = 4, LR = 320, D = N * HC, T = kFusedGrMaxT;
+    const int N = g_gr_n, HC = 4, LR = g_gr_lr, D = N * HC;
+    constexpr int T = kFusedGrMaxT;
+    // A load picks the shape the kernels run on from the pack's metadata; the flags are this test's pack, so pick it
+    // the same way.  Left at the default, the flags' buffers would run another shape's copy of the read.
+    using namespace basalt::models::qwen4exp;
+    int picked = -1;
+    for (int i = 0; i < kShapeCount; ++i)
+        if (kShapes[i].embd == N && kShapes[i].lr == LR) picked = i;
+    if (picked < 0) {
+        std::printf("  fused GR multi read: no built shape is %d wide with lr %d, skipped\n", N, LR);
+        return 0;
+    }
+    active_shape_index_ref() = picked;
+    std::printf("  fused GR multi read: shape %d, %d/%d/%d\n", picked, N, HC, LR);
     std::mt19937 rng(0x6f8a);
     std::normal_distribution<float> normal(0.0f, 0.3f);
     std::vector<float> r((size_t) T * D), bo((size_t) T * N), inj((size_t) T * HC);
@@ -333,7 +350,7 @@ int fused_multi_lds_parity(const float* d_norm, const uint16_t* d_down, const ui
                std::memcmp(a.lo.data(), b.lo.data(), a.lo.size() * sizeof(float)) == 0 &&
                std::memcmp(a.rs.data(), b.rs.data(), a.rs.size() * sizeof(float)) == 0 &&
                std::memcmp(a.inject.data(), b.inject.data(), a.inject.size() * sizeof(float)) == 0 &&
-               std::memcmp(a.mixed.data(), b.mixed.data(), a.mixed.size() * sizeof(float)) == 0;
+               std::memcmp(a.mixed.data(), b.mixed.data(), b.mixed.size() * sizeof(float)) == 0;
     };
 
     cudaStream_t stream = nullptr;
@@ -409,8 +426,11 @@ int main(int argc, char** argv) {
     bool selftest = false;
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--selftest") selftest = true;
-        else { std::fprintf(stderr, "usage: gr_parity [--selftest]\n"); return 2; }
+        else if (std::string(argv[i]) == "--n-embd" && i + 1 < argc) g_gr_n = std::atoi(argv[++i]);
+        else if (std::string(argv[i]) == "--lr" && i + 1 < argc) g_gr_lr = std::atoi(argv[++i]);
+        else { std::fprintf(stderr, "usage: gr_parity [--selftest] [--n-embd N] [--lr N]\n"); return 2; }
     }
+    std::printf("gr_parity: fused geometry n_embd %d lr %d\n", g_gr_n, g_gr_lr);
 
     const long long n_embd = 256, hc = 4, hc_lr = 32;
     const long long hc_dim = hc * n_embd;
@@ -712,6 +732,22 @@ int main(int argc, char** argv) {
     }
 
     bad += scalar_activation_contract();
+
+    // the engine's dispatcher has to answer for the shape the pack selected, not only for the copy this file compiles
+    {
+        const auto& S = basalt::models::qwen4exp::active_shape();
+        const bool sup = basalt::kernels::fused_gr_supported(S.embd, 4, S.lr);
+        // which widths the active shape's copy of the read accepts: the answer names the constants it was compiled with
+        std::printf("\n  dispatcher: shape %d (%d/4/%d) supported %s; widths 2048/4/{256 %s, 320 %s, 512 %s, 128 %s}, 2560/4/320 %s\n",
+                    basalt::models::qwen4exp::shape_index(), S.embd, S.lr, sup ? "yes" : "NO",
+                    basalt::kernels::fused_gr_supported(2048, 4, 256) ? "y" : "n",
+                    basalt::kernels::fused_gr_supported(2048, 4, 320) ? "y" : "n",
+                    basalt::kernels::fused_gr_supported(2048, 4, 512) ? "y" : "n",
+                    basalt::kernels::fused_gr_supported(2048, 4, 128) ? "y" : "n",
+                    basalt::kernels::fused_gr_supported(2560, 4, 320) ? "y" : "n");
+        if (!sup) ++bad;
+    }
+
     std::printf("\ngr_read/gr_write: %d failures\n", bad);
     if (bad) return 1;
     if (selftest) std::printf("gr_parity OK\n");

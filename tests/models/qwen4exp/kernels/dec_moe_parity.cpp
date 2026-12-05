@@ -25,6 +25,7 @@
 #include "basalt/kernels/iq_kernels.hpp"
 #include "basalt/models/qwen4exp/kernels/native_moe.hpp"
 #include "basalt/models/qwen4exp/kernels/s2_expert_grouped.hpp"
+#include "basalt/models/qwen4exp/shape.hpp"
 
 #include <cuda_runtime.h>
 
@@ -49,7 +50,11 @@ namespace K = basalt::kernels;
 namespace {
 
 int g_fail = 0;
-constexpr int64_t H = 2560, FF = 640, NE = 512, KK = 10, MT = 8;
+// The geometry: a pack's own (`--n-embd`, `--n-ff`, `--n-expert`, `--k`); the defaults are Flash-Next's.
+static int64_t H = 2560, FF = 640, NE = 512, KK = 10, MT = 8;
+// the kernels dispatch on the shape a load picks from the pack; `--shape` is this test's pack (0 Flash-Next, 1 MoE,
+// 2 the 2048-wide A3B), and the widths above size its buffers
+static int g_shape = -1;
 
 void ck(cudaError_t e, const char* what) {
     if (e != cudaSuccess) {
@@ -526,9 +531,20 @@ int main(int argc, char** argv) {
         if (std::strcmp(argv[i], "--stress-torn") == 0) { stress_torn = true; continue; }
         if (std::strcmp(argv[i], "--stress-seed") == 0 && i + 1 < argc) { stress_seed = (unsigned) std::atoi(argv[++i]); continue; }
         if (std::strcmp(argv[i], "--stress-warm") == 0 && i + 1 < argc) { stress_warm = std::atoi(argv[++i]); continue; }
+        if (std::strcmp(argv[i], "--n-embd") == 0 && i + 1 < argc) { H = std::atoll(argv[++i]); continue; }
+        if (std::strcmp(argv[i], "--n-ff") == 0 && i + 1 < argc) { FF = std::atoll(argv[++i]); continue; }
+        if (std::strcmp(argv[i], "--n-expert") == 0 && i + 1 < argc) { NE = std::atoll(argv[++i]); continue; }
+        if (std::strcmp(argv[i], "--k") == 0 && i + 1 < argc) { KK = std::atoll(argv[++i]); continue; }
+        if (std::strcmp(argv[i], "--shape") == 0 && i + 1 < argc) { g_shape = std::atoi(argv[++i]); continue; }
         std::stringstream ss(argv[i]);
         std::string t;
         while (std::getline(ss, t, ',')) layers.push_back(std::atoi(t.c_str()));
+    }
+    std::printf("dec_moe_parity: geometry n_embd %lld n_ff %lld n_expert %lld picks %lld\n", (long long) H,
+                (long long) FF, (long long) NE, (long long) KK);
+    if (g_shape >= 0) {
+        basalt::models::qwen4exp::active_shape_index_ref() = g_shape;
+        std::printf("dec_moe_parity: shape %d\n", g_shape);
     }
     const bool nvfp4 = std::strcmp(argv[1], "--nvfp4") == 0, kq = std::strcmp(argv[1], "--kq") == 0;
     const bool synth = nvfp4 || kq;

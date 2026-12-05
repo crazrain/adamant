@@ -19,6 +19,7 @@
 // reference: (S, h_v, S) with j fastest instead of (S, S, h_v).  A layout mix-up is silent, so the state is
 // filled with a value that encodes its own coordinates.
 #include "basalt/models/qwen4exp/kernels/gdn.hpp"
+#include "basalt/models/qwen4exp/shape.hpp"
 
 #include <cuda_runtime.h>
 
@@ -96,12 +97,17 @@ double rel_l1(const std::vector<float>& a, const std::vector<float>& b) {
 
 int main(int argc, char** argv) {
     bool selftest = false;
+    int hk = 16, hv = 48, shape = -1;   // `--shape` picks the shape the kernels run on (0 Flash-Next, 1 MoE, 2 A3B)
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--selftest") selftest = true;
-        else { std::fprintf(stderr, "usage: gdn_parity [--selftest]\n"); return 2; }
+        else if (std::string(argv[i]) == "--h-k" && i + 1 < argc) hk = std::atoi(argv[++i]);
+        else if (std::string(argv[i]) == "--h-v" && i + 1 < argc) hv = std::atoi(argv[++i]);
+        else if (std::string(argv[i]) == "--shape" && i + 1 < argc) shape = std::atoi(argv[++i]);
+        else { std::fprintf(stderr, "usage: gdn_parity [--selftest] [--h-k N] [--h-v N] [--shape N]\n"); return 2; }
     }
+    if (shape >= 0) basalt::models::qwen4exp::active_shape_index_ref() = shape;
 
-    const int S = 128, h_k = 16, h_v = 48;      // the artifact's real geometry
+    const int S = 128, h_k = hk, h_v = hv;   // the state's side is fixed; the head counts come from the flags
     std::mt19937 rng(2024);
     std::normal_distribution<float> gauss(0.0f, 1.0f);
     int bad = 0;

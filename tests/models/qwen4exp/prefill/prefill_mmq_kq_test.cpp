@@ -1,5 +1,6 @@
 // prefill_mmq_kq_test - llama.cpp's MMQ for the K-quant expert formats (gate/up Q2_K to Q6_K, down Q5_1, Q5_0 or
-// Q8_0: the UD packs' layers) on random native expert blobs at the model's geometry (2560 x 640), against
+// Q8_0: the UD packs' layers) on random native expert blobs at a model's geometry (--n, --ff, --k; the default
+// 2560 x 640 x 10), against
 //   - a double-precision reference: the weights dequantized by ggml's own to_float, times the FP32 activations, and
 //   - the path these formats took before: each expert dequantized to FP16 (iq_dequant_gu_f16 / iq_dequant_f16), FP16
 //     activations, two cuBLAS products and the FP16 SwiGLU, as expert_mmq.cpp runs it.
@@ -13,9 +14,12 @@
 // (with its gathers, and its products alone), microseconds per expert and the achieved int8/fp16 TFLOP/s.
 // --no-ref, --bench.  Exit 77 without a CUDA device.
 #include "basalt/kernels/iq_kernels.hpp"
+#include "basalt/models/qwen4exp/decode/layout.hpp"
 #include "basalt/models/qwen4exp/prefill/gemm.hpp"
 #include "basalt/models/qwen4exp/prefill/kernels.hpp"
+#include "basalt/models/qwen4exp/shape.hpp"
 #include "basalt/prefill/moe_mmq.hpp"
+#include "common.hpp"
 
 #include "basalt/ggml/ggml.h"
 
@@ -38,7 +42,9 @@
 namespace {
 namespace mmq = basalt::prefill::mmq;
 
-constexpr int N = 2560, FF = 640, K = 10, GROUP = 16;
+// The geometry (--n, --ff, --k): a model's own widths, not a fixed pair.
+static int N = 2560, FF = 640, K = 10;
+constexpr int GROUP = 16;
 
 void ck(cudaError_t e, const char* what) {
     if (e != cudaSuccess) throw std::runtime_error(std::string(what) + ": " + cudaGetErrorString(e));
@@ -187,16 +193,16 @@ Routing sort_rows(const std::vector<int32_t>& ids, int E) {
 struct MmqBufs {
     Dev xq, gu, h, hq, dm, ident, bounds, grp_gu, grp_d;
     MmqBufs(const Pair& p, int64_t rows, int E)
-        : xq(mmq::q8_bytes(rows, N)), gu((size_t) rows * 1280 * 4), h((size_t) rows * FF * 4),
+        : xq(mmq::q8_bytes(rows, N)), gu((size_t) rows * 2 * FF * 4), h((size_t) rows * FF * 4),
           hq(mmq::q8_bytes(rows, FF)), dm((size_t) rows * N * 4), ident((size_t) rows * 4),
-          bounds((size_t) (2 * (E + E / GROUP + 2)) * 4), grp_gu(GROUP * mmq::matrix_bytes(p.gu, 1280, N) + 4096),
+          bounds((size_t) (2 * (E + E / GROUP + 2)) * 4), grp_gu(GROUP * mmq::matrix_bytes(p.gu, 2 * FF, N) + 4096),
           grp_d(GROUP * mmq::matrix_bytes(p.d, N, FF) + 4096) {}
 };
 // `direct`: no gathers - the products read the blobs where they are (a fixed stride apart, every expert with rows)
 void run_mmq(const Pair& p, const Geo& geo, mmq::Context& ctx, MmqBufs& b, const Routing& r, const float* x_dev,
              const int32_t* src_dev, const std::vector<const uint8_t*>& blob, int64_t rows, cudaStream_t s,
              bool direct = false, size_t stride = 0, bool arithmetic_ids = false, bool grouped_gather = false) {
-    const size_t gub = mmq::matrix_bytes(p.gu, 1280, N), db = mmq::matrix_bytes(p.d, N, FF);
+    const size_t gub = mmq::matrix_bytes(p.gu, 2 * FF, N), db = mmq::matrix_bytes(p.d, N, FF);
     const int E = (int) r.cnt.size();
     std::vector<int32_t> order;
     for (int e = 0; e < E; ++e) if (r.cnt[(size_t) e] > 0) order.push_back(e);
@@ -242,13 +248,13 @@ void run_mmq(const Pair& p, const Geo& geo, mmq::Context& ctx, MmqBufs& b, const
         }
         const uint8_t* b0 = blob[(size_t) order[j0]];
         mmq::Product gu;
-        gu.w = direct ? (const void*) b0 : b.grp_gu.p; gu.type = (int) p.gu; gu.w_rows = 1280; gu.w_cols = N;
+        gu.w = direct ? (const void*) b0 : b.grp_gu.p; gu.type = (int) p.gu; gu.w_rows = 2 * FF; gu.w_cols = N;
         gu.expert_bytes = direct ? stride : gub;
         gu.n = ngx; gu.xq = b.xq.p; gu.bounds = b.bounds.as<int32_t>() + j0;
         gu.ids = arithmetic_ids ? nullptr : b.ident.as<int32_t>();
-        gu.total_rows = rows; gu.max_rows = maxr; gu.dst = b.gu.as<float>(); gu.ld_dst = 1280;
+        gu.total_rows = rows; gu.max_rows = maxr; gu.dst = b.gu.as<float>(); gu.ld_dst = 2 * FF;
         ctx.run(gu, s);
-        mmq::swiglu(b.gu.as<float>() + r0 * 1280, b.h.as<float>() + r0 * FF, nr, FF, false, s);
+        mmq::swiglu(b.gu.as<float>() + r0 * 2 * FF, b.h.as<float>() + r0 * FF, nr, FF, false, s);
         mmq::quantize(b.h.as<float>() + r0 * FF, nullptr, b.hq.p, (int) p.d, FF, FF, nr, s);
         mmq::Product dn;
         dn.w = direct ? (const void*) (b0 + geo.down_off) : b.grp_d.p; dn.type = (int) p.d; dn.w_rows = N; dn.w_cols = FF;
@@ -266,8 +272,8 @@ void run_mmq(const Pair& p, const Geo& geo, mmq::Context& ctx, MmqBufs& b, const
 struct F16Bufs {
     Dev xs, gu, hh, dm, dq_gu, dq_d;
     explicit F16Bufs(int64_t rows)
-        : xs((size_t) rows * N * 2), gu((size_t) rows * 1280 * 4), hh((size_t) rows * FF * 2), dm((size_t) rows * N * 4),
-          dq_gu((size_t) 1280 * N * 2), dq_d((size_t) N * FF * 2) {}
+        : xs((size_t) rows * N * 2), gu((size_t) rows * 2 * FF * 4), hh((size_t) rows * FF * 2), dm((size_t) rows * N * 4),
+          dq_gu((size_t) 2 * FF * N * 2), dq_d((size_t) N * FF * 2) {}
 };
 void run_f16(const Pair& p, const Geo& geo, basalt::prefill::Gemm& gemm, F16Bufs& b, const Routing& r,
              const std::vector<const uint8_t*>& blob, cudaStream_t s) {
@@ -279,8 +285,8 @@ void run_f16(const Pair& p, const Geo& geo, basalt::prefill::Gemm& gemm, F16Bufs
         basalt::kernels::iq_dequant_gu_f16((int) p.gu, bl, bl + geo.up_off, FF, N, b.dq_gu.as<uint16_t>(), s);
         basalt::kernels::iq_dequant_f16((int) p.d, bl + geo.down_off, (int64_t) N * FF, b.dq_d.as<uint16_t>(), s);
         ck(cudaGetLastError(), "dequant");
-        gemm.f16(b.xs.as<uint16_t>() + o0 * N, b.dq_gu.as<uint16_t>(), b.gu.as<float>() + o0 * 1280, ne, 1280, N);
-        basalt::prefill::swiglu_interleaved(b.gu.as<float>() + o0 * 1280, b.hh.as<uint16_t>() + o0 * FF, ne, s);
+        gemm.f16(b.xs.as<uint16_t>() + o0 * N, b.dq_gu.as<uint16_t>(), b.gu.as<float>() + o0 * 2 * FF, ne, 2 * FF, N);
+        basalt::prefill::swiglu_interleaved(b.gu.as<float>() + o0 * 2 * FF, b.hh.as<uint16_t>() + o0 * FF, ne, s);
         ck(cudaGetLastError(), "swiglu");
         gemm.f16(b.hh.as<uint16_t>() + o0 * FF, b.dq_d.as<uint16_t>(), b.dm.as<float>() + o0 * N, ne, N, FF);
     }
@@ -573,8 +579,8 @@ void bench_pair(const Pair& p, cudaStream_t s, int power_limit_w) {
     std::string err;
     if (f16 && !gemm.init(s, 0, err)) throw std::runtime_error(err);
     mmq::Context ctx;
-    const double flop_e = 2.0 * (1280.0 * N + (double) N * FF);   // per row
-    const double wbytes = (double) mmq::matrix_bytes(p.gu, 1280, N) + (double) mmq::matrix_bytes(p.d, N, FF);
+    const double flop_e = 2.0 * (2.0 * FF * N + (double) N * FF);   // per row
+    const double wbytes = (double) mmq::matrix_bytes(p.gu, 2 * FF, N) + (double) mmq::matrix_bytes(p.d, N, FF);
     std::printf("%s: one group of %d experts (weights %.2f MB each, power limit %d W)\n", p.name, E, wbytes / 1e6,
                 power_limit_w);
     std::printf("  %5s  %12s  %12s  %12s  %12s  %12s  %8s  %10s  %10s\n", "rows", "FP16 us/exp", "MMQ us/exp",
@@ -634,35 +640,64 @@ int main(int argc, char** argv) {
             std::printf("no CUDA device - skipped\n");
             return 77;
         }
-        bool ref = true, bench = false;
+        bool ref = true, bench = false, keep = false;
+        int bad = 0;
         int power_limit_w = 0;
         for (int i = 1; i < argc; ++i) {
             if (!std::strcmp(argv[i], "--no-ref")) ref = false;
+            else if (!std::strcmp(argv[i], "--keep-going")) keep = true;
             else if (!std::strcmp(argv[i], "--bench")) bench = true;
             else if (!std::strcmp(argv[i], "--power-limit-w") && i + 1 < argc)
                 power_limit_w = std::atoi(argv[++i]);
+            else if (!std::strcmp(argv[i], "--n") && i + 1 < argc) N = std::atoi(argv[++i]);
+            else if (!std::strcmp(argv[i], "--ff") && i + 1 < argc) FF = std::atoi(argv[++i]);
+            else if (!std::strcmp(argv[i], "--k") && i + 1 < argc) K = std::atoi(argv[++i]);
             else throw std::runtime_error(std::string("unknown argument ") + argv[i]);
         }
         if (bench && power_limit_w <= 0)
             throw std::runtime_error("--bench requires the enforced --power-limit-w value");
+        // The prompt path reads the active shape's widths and the pack's expert counts, so the geometry the flags
+        // ask for has to become the engine's active shape before any buffer is sized or kernel launched.
+        basalt::models::qwen4exp::active_shape_index_ref() =
+            N == 2048 ? basalt::models::qwen4exp::kA3bShape : basalt::models::qwen4exp::kFlashShape;
+        basalt::core::ModelGeometry geo;
+        geo.n_embd = N;
+        geo.n_ff = FF;
+        geo.n_expert = N == 2048 ? 256 : 512;
+        geo.n_expert_used = K;
+        basalt::prefill::detail::sync_dims(geo);
+        std::printf("geometry n_embd %d n_ff %d picks %d shape %d\n", N, FF, K, basalt::models::qwen4exp::shape_index());
         const Pair pairs[] = {{GGML_TYPE_Q4_K, GGML_TYPE_Q5_1, "Q4_K / Q5_1"},
                               {GGML_TYPE_Q4_K, GGML_TYPE_Q5_0, "Q4_K / Q5_0"},
                               {GGML_TYPE_Q4_K, GGML_TYPE_Q8_0, "Q4_K / Q8_0"},
                               {GGML_TYPE_Q5_K, GGML_TYPE_Q8_0, "Q5_K / Q8_0"},
                               {GGML_TYPE_Q6_K, GGML_TYPE_Q8_0, "Q6_K / Q8_0"},
                               {GGML_TYPE_Q2_K, GGML_TYPE_Q8_0, "Q2_K / Q8_0"},
-                              {GGML_TYPE_Q3_K, GGML_TYPE_Q8_0, "Q3_K / Q8_0"}};
+                              {GGML_TYPE_Q3_K, GGML_TYPE_Q8_0, "Q3_K / Q8_0"},
+                              {GGML_TYPE_Q8_0, GGML_TYPE_Q8_0, "Q8_0 / Q8_0"}};
         for (const Pair& p : pairs)
-            if (!mmq::fits((int) p.gu, 1280) || !mmq::fits((int) p.d, N))
+            if (!mmq::fits((int) p.gu, 2 * FF) || !mmq::fits((int) p.d, N))
                 throw std::runtime_error(std::string(p.name) + ": MMQ does not take this pair");
         cudaStream_t s = nullptr;
         ck(cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking), "stream");
         if (ref)
             for (const Pair& p : pairs)
-                for (bool outliers : {false, true}) run_pair(p, outliers, s);
+                for (bool outliers : {false, true}) {
+                    try {
+                        run_pair(p, outliers, s);
+                    } catch (const std::exception& e) {
+                        std::printf("PAIR %s (%s): %s\n", p.name, outliers ? "outliers" : "plain", e.what());
+                        if (!keep) throw;
+                        bad++;
+                    }
+                }
         if (bench)
             for (const Pair& p : pairs) bench_pair(p, s, power_limit_w);
         ck(cudaStreamDestroy(s), "destroy");
+        if (bad) {
+            std::printf("prefill K-quant MMQ parity: %d pair runs failed\n", bad);
+            return 1;
+        }
         std::printf("prefill K-quant MMQ parity passed\n");
         return 0;
     } catch (const std::exception& e) {
