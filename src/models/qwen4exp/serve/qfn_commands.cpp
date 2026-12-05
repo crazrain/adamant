@@ -94,7 +94,7 @@ void QfnRuntime::script_command(const std::string& line) {
 void QfnRuntime::probe_command(const std::string& line, std::string& perr) {
 if (line.rfind("PROBE set ", 0) == 0) {   // PROBE set workers=K share=F: live values for the next requests
         {
-            if (ba_job) { ba_thr.join(); ba_job = false; }
+            ba_join();
             std::istringstream kvs(line.substr(10));
             for (std::string kv; kvs >> kv;) {
                 const size_t eq = kv.find('=');
@@ -108,12 +108,12 @@ if (line.rfind("PROBE set ", 0) == 0) {   // PROBE set workers=K share=F: live v
         }
     } else if (line == "PROBE adapt" || line.rfind("PROBE adapt ", 0) == 0) {
         {
-            if (ba_job) { ba_thr.join(); ba_job = false; }
+            ba_join();
             (void) probe_adapt(line, perr);
         }
     } else if (line != "PROBE rates") perr = "PROBE: expected PROBE rates, PROBE set or PROBE adapt";
     else {
-        if (ba_job) { ba_thr.join(); ba_job = false; }
+        ba_join();
         basalt::program::ProbeEnv penv;
         penv.pool = &pool;
         penv.ram_blob = [this](int64_t l, int64_t e) { return srcp->resident_blob(l, e); };
@@ -173,7 +173,7 @@ void QfnRuntime::between_requests(const std::string& line) {
     if (!heat.empty() && line != "QUIT" && o.expert_profile_save_min > 0 &&
         Clock::now() - profile_saved_at >= std::chrono::duration<double>(o.expert_profile_save_min * 60.0))
         save_profile("periodic");
-    if (ba_job) { ba_thr.join(); ba_job = false; }   // (a request runs the same copy steps itself)
+    ba_join();   // (a request runs the same copy steps itself)
 }
 
 void QfnRuntime::after_input_start() { sp.should_stop = [&] { return halted(); }; }

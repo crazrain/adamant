@@ -47,7 +47,7 @@ bool QfnRuntime::batch_step() {
             const int64_t backed = basalt::core::session_kv_cells(u), at = bs[(size_t) b].p;
             if (at + 2 * MR + 64 <= backed) continue;
             std::string ke;
-            if (!ov_active && ba_job) { ba_thr.join(); ba_job = false; }   // its copies land before the drain
+            if (!ov_active && ba_job) ba_join();   // its copies land before the drain
             if (kv_fit(u, at + kKvGrowCells, ke, !ov_active, at + 2 * MR + 64)) continue;
             if (!ke.empty() && kv_short) {   // the expert cache's floor: this slot's reply ends here
                 BSlot& sl = bs[(size_t) b];
@@ -193,16 +193,19 @@ bool QfnRuntime::batch_step() {
         const Clock::time_point ta = Clock::now();
         bool ok = true, acted = false;
         ++ba_win;
-        if (ba_job && ba_thr.finished()) { ba_thr.join(); ba_job = false; }
+        if (ba_job && ba_thr.finished()) ba_join();
         if (!ba_job) {
             if (xq_stage != 0) {
                 if (cudaEventQuery(adapt_ev) == cudaSuccess) {
                     const int was = xq_stage;
                     ok = xq_advance(true);
-                    if (ok && was == 1 && xq_stage == 2) {
-                        ba_thr.run([&] { ver.flush_post_launch(); });
-                        ba_job = true;
-                    }
+                    // the copies are taken here, on the windows' thread, so the next window's launch cannot reach
+                    // for them while the worker runs them
+                    if (ok && was == 1 && xq_stage == 2)
+                        if (std::function<void()> copies = ver.take_post_launch()) {
+                            ba_thr.run(std::move(copies));
+                            ba_job = true;
+                        }
                     acted = true;
                 }
             } else if (ba_win % o.adapt_every == 0) {
