@@ -179,6 +179,26 @@ adamant는 `</think>`에서 펜스 상태를 지운다. 그 케이스는 테스�
    즉 **금지된 것이 아니라 미포팅 항목**이고, NVDEC는 Ada에 있고 Blackwell 전용 금지 조항에도 걸리지 않는다.
    텍스트+이미지는 이 팩으로 성립하므로 Qwen4 서버가 뜬 뒤 판단할 일.
 
+## 기하학 포팅 1단계 완료 (2026-12-05)
+
+| 파일 | 내용 |
+|---|---|
+| `include/basalt/models/qwen4exp/shape.hpp` (신규 48줄) | 내장 shape 3개와 active shape 인덱스. `kFlash{2560,24,48,128,640,320}`, `kMoe{2048,16,32,256,512,320}`, `kA3b{2048,16,32,128,512,256}` |
+| `src/models/qwen4exp/meta.hpp` | `geometry_from_meta`(팩의 폭·라우터/GDN 게이트·PLE를 읽고 커널이 안 만들어진 폭은 키와 값으로 거부), `shape_of`, `select_shape` |
+| `decode/layout.hpp` | `idx_top_k idx_block n_rot n_expert_used norm_topk gdn_gate_silu ple_layer ple_dim ple_eos dense() ffn_width()` — 기본값은 전부 Flash-Next의 것 |
+| `load/qfn_run.cpp` | 로드 때 팩 meta에서 `g0`를 만들고 shape를 고른다 |
+| `tests/models/qwen4exp/meta_test.cpp` + CMake | 호스트 전용(모델·CUDA·팩 파일 없음), `basalt_cpu_test` |
+
+검증: macOS `clang++ -std=c++20`로 컴파일·실행 → 체크 34개 전부 통과(`all passed`). 커널과 수치 경로는 건드리지 않았으니 확정 게이트는 그리디 동일성 검사다(사용자 실행).
+
+팩 실측과 대조: 이 팩의 폭은 2048 / 16 / 32 / 128 / 512 / 256 = **kA3b 그 자체**. expert 256, top-k 8, PLE layer 1 rows 128, `compress_ratios` 첫 비 zero 4, gate `sigmoid`, `expert_weights_norm` True, `key_length` 256, `interval` 4, `state_size` 128, `group_count` 16, `conv_kernel` 4, `rope` 64 → `geometry_from_meta` 통과.
+
+안전장치: 커널이 shape별 인스턴스화를 갖기 전에는 flash가 아닌 shape를 **할당 전에** 거부한다(`shape (...) is not compiled in, the kernels are built for Flash-Next's (...)`). a3b 팩은 이제 자기 폭을 이름으로 밝히고 멈춘다 — 2560용 커널로 2048 데이터를 달리는 메모리 침범이 안 난다.
+
+남은 것(3단계): 커널을 shape별 TU로 분리(`native_ple_postops_body.inc` + per-shape `.cu`)하고 헤더 constexpr 폭을 active shape로 바꾼다. 업스트림 `9a084cc5`가 그 형태(13개 커널 파일·헤더).
+
+커밋: `e47c209d`(C++ 기하학), `0b1ac4f5`(채팅 프로토콜).
+
 ## 관련 문서
 
 - [perf-bench-20261128](perf-bench-20261128.md) — 리저브·컨텍스트 A/B와 엘라스틱 KV 기전

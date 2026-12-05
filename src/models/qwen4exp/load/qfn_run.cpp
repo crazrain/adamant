@@ -235,6 +235,13 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
             const std::string refused = geometry_from_meta(pack_meta, g0);
             if (!refused.empty()) return fatal_start_error(o.model + ": " + refused);
             select_shape(g0);
+            // the kernels and the planners are instantiated for Flash-Next's widths only; a pack of another shape is
+            // read here so its widths are named, and refused before anything is allocated.
+            if (!shape_is_flash())
+                return fatal_start_error(o.model + ": shape (" + std::to_string(g0.n_embd) + ", " + std::to_string(g0.n_head) +
+                                         ", " + std::to_string(g0.ssm_v_heads) + ", " + std::to_string(g0.idx_key_dim) + ", " +
+                                         std::to_string(g0.n_ff) + ", " + std::to_string(g0.hc_lr) +
+                                         ") is not compiled in, the kernels are built for Flash-Next's (2560, 24, 48, 128, 640, 320)");
         } catch (const std::exception& e) {
             return fatal_start_error(o.model + ": " + e.what());
         }
