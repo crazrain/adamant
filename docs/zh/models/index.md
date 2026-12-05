@@ -27,3 +27,7 @@
 
 `src/models/builtin.cpp` 里的 adapter 注册表就是引擎能运行的架构清单；模型自己的代码放在 `src/models/<model>` 下
 （[新增模型](../adding-a-model.md)）。
+
+架构为 `qwen4exp`、元数据里写了 `tokenizer.chat_protocol: qwen4` 的模型包（转换时没写这个键的包，由它的 `qwen4` 预分词器识别）
+用模型自带的聊天编码器渲染提示词（`serve/models/qwen4_encoding.py`）：它没有 Jinja 模板，思考写得很紧凑（reasoning、答案、
+工具调用之间没有换行），并把推理强度写在 system 轮里。

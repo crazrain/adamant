@@ -232,8 +232,8 @@ def build_model(a, cfg: dict, logs, multi: bool, known) -> Service:
     else:
         engine, vision, sampling_defaults = MockEngine(tok, a.script or [
             "Thinking about it.</think>\n\nHello from the mock engine."], batch=a.parallel or 0), None, dict(a.sampling_launch)
-    # the model's exported template, else the bundled one
-    dialect = dialect_for(cfg.get("arch"))
+    # the model's exported template, else the bundled one; the dialect comes from the architecture and the pack's
+    # chat protocol (a Qwen4 pack has no template: its encoder renders the prompt)
     template = files["chat_template.jinja"].decode("utf-8") if "chat_template.jinja" in files else \
         (ROOT / "serve/chat_template.jinja").read_text(encoding="utf-8")
     if a.chat_template:
@@ -241,6 +241,7 @@ def build_model(a, cfg: dict, logs, multi: bool, known) -> Service:
             template = Path(a.chat_template).read_text(encoding="utf-8")
         except OSError as e:
             fail(f"chat template unreadable: {a.chat_template}: {e}")
+    dialect = dialect_for(cfg.get("arch"), template, cfg.get("chat_protocol"))
     svc = Service(engine, tok, dialect.template(template),
                   model_name=cfg.get("model_name", "basalt"), vision=vision,
                   sampling_defaults=sampling_defaults, fit_max_tokens=a.fit_max_tokens, grammar=a.grammar,
