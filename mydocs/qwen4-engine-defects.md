@@ -1,0 +1,130 @@
+# Qwen4 (qwen4exp) engine defects on the Ada/Ampere fork
+
+Three defects in the `qwen4exp` path, each reproduced offline with `basalt --serve` and the bench
+fixtures. No Python server, no chat template, no sampler involved. Measured on RTX 4090, 64 GiB RAM,
+pack `models/Qwen4-35B-A3B-KO-Gate-Q8_0.basalt`.
+
+Reproduce with `.tmp/q4fix-check.py` (starts `--serve` once, sends `GEN` over `data/bench/*.ids`,
+decodes with the pack tokenizer, scores repetition). It refuses to start while an engine is already
+up, so it cannot double-load next to serving.
+
+## 1. Greedy output is not deterministic
+
+Same engine, same session, same prompt, `temperature=0`, repeated three times:
+
+| fixture | run 1 vs 2 | run 1 vs 3 |
+|---|---|---|
+| `conv.ids` (38 tokens) | diverges at token 3 | diverges at token 3 |
+| `struct.ids` (98 tokens) | diverges at token 0 | diverges at token 0 |
+| `prose.ids` (19 tokens) | diverges at token 1 | diverges at token 1 |
+
+The replies are not near-misses; they are different texts (one run opens `To understand the
+distinction…`, the next `# B-trees vs. LSM Trees: A Tale of Two Data Structures`).
+
+Pinning placement does not help. With `--adapt-swaps 0 --peer-adapt-swaps 0` the same three fixtures
+still diverge across runs, so expert placement is not the source.
+
+This breaks the greedy-identity gate the project requires for any "bitwise-neutral" change: there is
+no stable greedy output to compare against.
+
+```
+q4fix-check.bat --tokens 300 --repeat 3          # diverges
+q4fix-check.bat --tokens 300 --repeat 3 --pin    # still diverges
+```
+
+## 2. RAM grows per request until the machine stalls
+
+Observed twice:
+
+- 4 fixtures at `--max-context 32768`, the 4th being `prefill.ids` (16 647 tokens): RAM climbs until
+  the machine stalls, during that prefill.
+- 3 short fixtures at `--max-context 8192`, `--adapt-swaps 0`: RAM climbed and stalled by the third
+  request. The engine itself stayed alive (`engine_alive=True`, `exit 0` on a clean run).
+
+The engine's own watchdog (`start_memory_watchdog(1 GiB)`, `src/program/cli/startup.cpp`) only fires
+below 1 GiB free, which is far too late to keep Windows responsive. Raising `--ram-reserve-mib` is
+the mitigation, not the fix.
+
+```
+q4fix-check.bat --tokens 300 --repeat 3          # watch free RAM per request
+```
+
+## 3. `--kv fp16` fastfails on the first request
+
+With `--kv fp16` the engine reaches `READY`, then dies during the first `GEN` with exit
+`3221226505` = `0xC0000409` (`STATUS_STACK_BUFFER_OVERRUN`), leaving no error line in its log. The
+same flags with `--kv int8` complete three 300-token requests cleanly.
+
+The serving log shows the same family: `verify: layer 28 never rang (an illegal memory access was
+encountered)`.
+
+```
+q4fix-check.bat --kv fp16      # fastfail
+q4fix-check.bat --kv int8      # clean
+```
+
+## What is not the cause
+
+Checked and clean, so stop looking there:
+
+- **Chat protocol / dialect.** The pack declares `tokenizer.chat_protocol = qwen4` and
+  `tokenizer.ggml.pre = qwen4`; `dialect_for` selects `Qwen4`. `serve/models/qwen4_encoding.py` is
+  byte-identical to upstream (622 lines). `serve/models/qwen4.py` differs from upstream only in
+  comments, the inert `call_in_reasoning = False`, and the video fields.
+- **Prompt assembly.** Rendering an agent-shaped conversation (system rules + tool schema +
+  assistant tool call + tool result + user turn) through `Qwen4ChatEncoder` produces a well-formed
+  prompt: turn markers balanced, tool markup balanced, tool result opens on its own turn.
+- **The sampler.** The serving sampler (`temperature=1.0 top_p=0.95 top_k=20`) over the bench
+  fixtures produces coherent text, no repetition.
+- **Short-prompt decode quality.** Greedy over `conv`/`struct`/`prose` gives correct, coherent text
+  (B-tree vs LSM explanation, valid JSON, an Odyssey essay). The model is not globally broken.
+- **The MoE tail warning.** `the device-planned MoE tail is off: an expert format the kernels do not
+  cover` only zeroes `route_tail_skip_` and `route_prior_` (`src/models/qwen4exp/decode/verify/
+  expert_resources.cpp`), which are prefetch/placement heuristics, not the math.
+- **The pack.** Confirmed good by its users; the defects reproduce with the engine's own bench
+  fixtures, which are plain English token id lists.
+
+## Consequences for serving
+
+Serving inherits all three: unstable greedy output means the same request answers differently between
+sessions, per-request RAM growth means long agent sessions stall the machine, and the fp16 KV
+fastfail is why the identity harness could not run until `--kv int8` was passed.
+
+Order of work: the RAM leak first (it stalls the machine), then determinism (nothing can be
+compared until it is stable), then the fp16 KV fault.
+
+## Carried from upstream
+
+Adamant's `qwen4exp` is ~40 upstream commits behind (all 2026-12-01..12-05). Three carried:
+
+- `qwen4exp: the adaptive copies' worker joined before the round is read again` (upstream `1c15c2ce`).
+  A batch round handed the adaptive tier's RAM copies to a `JobRunner` worker and went on; `xq_advance`
+  read and cleared `xq` / `xq_copy_ok` while the worker still indexed them, so the worker's writes
+  landed in freed or reused heap. This is the strongest candidate for defects 1 and 2: it is a race,
+  and it runs on every request that swaps experts (`adaptive swaps: N into the VRAM tier`).
+- `qwen4exp: route_prior's logits are read after its grid dependency wait` (upstream `be8ad0a2`). The
+  logits pointer was `const __restrict__`, so nvcc could hoist its 16 loads above `griddepcontrol.wait`.
+- `qwen4exp, core: fix 2D strided KV state copy for elastic grouped QsaKvGroup in prompt-split`
+  (upstream `ecbc548c`), with its test. The k8v5 KV format is not carried on this target, so the
+  picked test's K8V5 case, its array branch and its setter are left out.
+
+Not carried, and why:
+
+- `9c51e137 verify: give a GDN row the same bits in solo and batch windows` — the fix's subject
+  (`mid_chain.cu`) does not exist here. The shared layout decision it adds (`dense_tc_layout`) is the
+  relevant part: `src/models/qwen4exp/kernels/dense_tc.cu:1071` picks a layout from `sm_count()`, and
+  a 128-SM part takes the branch a 160-SM part never does.
+- `791ba5fe`, `b2381867`, `60af88c0` (slot releases: image position range, M-RoPE range, the prompt's
+  loan) — these are the RAM-growth candidates, all in `serve/qfn_slots.cpp`, which this fork does not
+  have; they need a hand port.
+- `3536659f` (fp4_fused scratch bloat, chunk_plan tail) — partly applicable; `prefill/chunk_plan.hpp`
+  and `prefill/expert_fp4.cpp` are absent here.
+
+## Related fixes already made
+
+- `serve/chat_template.jinja` — a conversation opening on a tool result emitted the tool-response
+  block with no opening turn; restored upstream's turn header, pinned by
+  `serve/tests/test_chat_tool_results.py`. This is the Jinja path (Qwen / Flash-Next), not Qwen4.
+- `tools/greedy_identity.py` (upstream's 296-line version), `tools/batch_identity.py`,
+  `tests/program/batch_spec_identity_test.py` — carried from upstream; they default to fp16 KV, so
+  pass `-- --kv int8` on this pack.
