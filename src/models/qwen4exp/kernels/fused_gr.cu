@@ -23,6 +23,8 @@ namespace basalt::kernels {
 using models::qwen4exp::kFlash;
 using models::qwen4exp::kMoe;
 using models::qwen4exp::kA3b;
+using models::qwen4exp::kMoeShape;
+using models::qwen4exp::kA3bShape;
 using models::qwen4exp::kShapeCount;
 using models::qwen4exp::shape_index;
 
