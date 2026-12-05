@@ -108,25 +108,15 @@ int vision(Context& context) {
             return 1;
         }
         ss.ple.w.conv1d_f16 = (const uint16_t*) wc->data;
-        ss.ple.consts = basalt::kernels::ple_artifact_consts();
-        const basalt::GgufFile metadata(o.model);
-        auto read_constants = [&](const char* key, auto& values) {
-            const auto* field = metadata.get(key);
-            if (!field) return g.n_embd == 2560;
-            if (field->count != std::size(values) || field->items.size() != field->count) return false;
-            for (size_t i = 0; i < field->count; ++i) values[i] = field->items[i].u;
-            return true;
-        };
+        // The pack's own hash constants: the row indices are `offset[h] + hash % vocab[h]`, and a pack's table
+        // is its own size. Flash-Next's (transcribed in `ple_artifact_consts`) are twice this pack's, and
+        // indexing with them reads other rows and past the end.
+        if (!ple_table.read_consts(ss.ple.consts, err)) {
+            basalt::log::error("basalt generate", "ple: %s (%s)", err.c_str(),
+                               (o.ple_gguf.empty() ? o.model : o.ple_gguf).c_str());
+            return 1;
         auto& hash = ss.ple.consts;
-        if (!read_constants("qwen4exp.ple.layer_multipliers", hash.mult) ||
-            !read_constants("qwen4exp.ple.head_vocab_sizes", hash.vocab) ||
-            !read_constants("qwen4exp.ple.head_offsets", hash.offset))
-            return fatal_start_error("invalid n-gram hash metadata");
         hash.eos = (int32_t) g.ple_eos;
-        for (size_t i = 0; i < std::size(hash.vocab); ++i) {
-            if (!hash.vocab[i] || hash.offset[i] >= ple_table.rows() ||
-                hash.vocab[i] > ple_table.rows() - hash.offset[i])
-                return fatal_start_error("n-gram head range exceeds table");
         }
         if (o.ple_delay_us > 0) ple_table.set_injected_delay_us(o.ple_delay_us);
         ss.ple.table = &ple_table;

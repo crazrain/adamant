@@ -5,6 +5,8 @@
 
 원문 근거: basalt `main` = `dd47fbf9`, adamant `main` = `f017f761`, 포크 지점 `d2480d12`.
 
+출력 품질 문제의 원인과 수리는 [Qwen4 품질: 채팅 프로토콜 선언 결함](qwen4-35b-a3b-quality.md).
+
 ## 결론
 
 | 항목 | 판정 |
@@ -178,6 +180,106 @@ adamant는 `</think>`에서 펜스 상태를 지운다. 그 케이스는 테스�
    "No video"(커밋 `660d224d`, 2026-11-05)는 제거 선언이 아니라 그 시점에 없던 기능에 대한 범위 서술이다.
    즉 **금지된 것이 아니라 미포팅 항목**이고, NVDEC는 Ada에 있고 Blackwell 전용 금지 조항에도 걸리지 않는다.
    텍스트+이미지는 이 팩으로 성립하므로 Qwen4 서버가 뜬 뒤 판단할 일.
+
+## 기하학 포팅 1단계 완료 (2026-12-05)
+
+| 파일 | 내용 |
+|---|---|
+| `include/basalt/models/qwen4exp/shape.hpp` (신규 48줄) | 내장 shape 3개와 active shape 인덱스. `kFlash{2560,24,48,128,640,320}`, `kMoe{2048,16,32,256,512,320}`, `kA3b{2048,16,32,128,512,256}` |
+| `src/models/qwen4exp/meta.hpp` | `geometry_from_meta`(팩의 폭·라우터/GDN 게이트·PLE를 읽고 커널이 안 만들어진 폭은 키와 값으로 거부), `shape_of`, `select_shape` |
+| `decode/layout.hpp` | `idx_top_k idx_block n_rot n_expert_used norm_topk gdn_gate_silu ple_layer ple_dim ple_eos dense() ffn_width()` — 기본값은 전부 Flash-Next의 것 |
+| `load/qfn_run.cpp` | 로드 때 팩 meta에서 `g0`를 만들고 shape를 고른다 |
+| `tests/models/qwen4exp/meta_test.cpp` + CMake | 호스트 전용(모델·CUDA·팩 파일 없음), `basalt_cpu_test` |
+
+검증: macOS `clang++ -std=c++20`로 컴파일·실행 → 체크 34개 전부 통과(`all passed`). 커널과 수치 경로는 건드리지 않았으니 확정 게이트는 그리디 동일성 검사다(사용자 실행).
+
+팩 실측과 대조: 이 팩의 폭은 2048 / 16 / 32 / 128 / 512 / 256 = **kA3b 그 자체**. expert 256, top-k 8, PLE layer 1 rows 128, `compress_ratios` 첫 비 zero 4, gate `sigmoid`, `expert_weights_norm` True, `key_length` 256, `interval` 4, `state_size` 128, `group_count` 16, `conv_kernel` 4, `rope` 64 → `geometry_from_meta` 통과.
+
+안전장치: 커널이 shape별 인스턴스화를 갖기 전에는 flash가 아닌 shape를 **할당 전에** 거부한다(`shape (...) is not compiled in, the kernels are built for Flash-Next's (...)`). a3b 팩은 이제 자기 폭을 이름으로 밝히고 멈춘다 — 2560용 커널로 2048 데이터를 달리는 메모리 침범이 안 난다.
+
+남은 것(3단계): 커널을 shape별 TU로 분리(`native_ple_postops_body.inc` + per-shape `.cu`)하고 헤더 constexpr 폭을 active shape로 바꾼다. 업스트림 `9a084cc5`가 그 형태(13개 커널 파일·헤더).
+
+커밋: `e47c209d`(C++ 기하학), `0b1ac4f5`(채팅 프로토콜).
+
+## PLE 2048 포팅 완료 (2026-12-05)
+
+팩 메타 실측: `general.architecture = qwen4exp`, hidden 2048, `qwen4exp.embedding_length_per_layer_input = 128`
+(= 2048/16), `qwen4exp.ple.layers = [1]`, 전문가 FF 512. 즉 PLE는 이 팩에 있고 16행 × 128 = 2048 벡터다.
+
+시도 결과 엔진이 시작에서 막았다. `src/models/qwen4exp/load/qfn_run.cpp:244`가 `shape_is_flash()`가
+아닌 팩을 "(2048, 16, 32, 128, 512, 256) is not compiled in"으로 거부한다. 이 게이트는 adamant 쪽
+코드이고 basalt `main`에는 없다. 원인은 실제 커널 쪽에 있다 — adamant의 PLE 커널·테이블은
+2560/160을 컴파일 상수로 쓰고 있었다.
+
+basalt `9a084cc5`(per-layer embeddings at a 2048 hidden size, 22파일 +499/−434)를 포팅했다.
+
+| 커밋 | 내용 |
+|---|---|
+| `8dff8c11` | `native_ple_postops.cu`의 커널 본문을 `native_ple_postops_body.inc`로 옮기고 숨은 크기별로 두 번 인스턴스화(2560·2048). `.cu`는 디스패치만 남고, `kShapes`에 사본 없는 폭이 늘면 `static_assert`가 빌드를 막는다 |
+| `666d48ed` | n-gram 테이블의 행 폭을 팩에서 받는다(GGUF `ne0`, 32의 배수·최대 160). `PleTable::head_dim()`이 그 폭을 알리고 gather는 16행 × 그 폭을 쓴다. 로드에서 행 폭이 히든 크기가 아니면 거부 |
+| `21bd97e3` | PLE 블록의 폭(`n_embd`, 하이퍼커넥트 4·`n_embd`)을 액티브 셰이프에서 받는다. 히스토리 전진은 폭을 커널 인자로 받고 스크래치·세션 레이아웃이 같은 값을 따른다 |
+
+`meta.hpp`의 폭 게이트(`ple_dim * 16 == n_embd`, 2560·2048)와 `meta_test.cpp`의 핀은 이미 있어서
+그 부분은 그대로 뒀다. 테스트는 기본 셰이프(Flash-Next)에서 도므로 `NG_N_EMBD`·`PLE_HEAD_DIM`
+상수를 계속 쓴다 — 액티브 셰이프 기본값이 2560이라 런타임 값과 일치한다.
+
+### 남은 것 (2048 팩을 띄우려면)
+
+basalt의 커밋 단위 그대로. 폭이 다른 커널 가족은 아직 adamant가 단수 인스턴스다.
+
+| basalt 커밋 | 대상 | 크기 | 상태 |
+|---|---|---|---|
+| `9a0d6dc9` | QSA 어텐션·인덱서·gate/residual 6종을 양쪽 폭으로(`*_body.inc` 6개 + `qsa_select_wide.cu`) | 17파일 +4155/−3820 | 완료 `6967fd4d` |
+| `ca1c1dfa` | 드래프터 전문가를 2048/512로(`s2_expert_grouped_body.inc`) | 6파일 +990/−922 | 완료 `0f690afe` |
+| `14ce5c12` | fused 하이퍼커넥트 리드를 2048로(`hc_fused_a3b.cu`) | 8파일 +71/−14 | 완료 `4ee544fd` |
+| `53535088` | Qwen4 비전 프로세서(`vision_geometry.hpp`) | 8파일 +70/−9 | 완료 `21bd97e3` |
+
+게이트(`qfn_run.cpp`)는 `dbf0b75a`에서 열렸다. 2048 폭을 받고, 캐리어에 없는 폭은 배정 전에 거부한다.
+
+### 2048 라운드 완료 (2026-12-05)
+
+다섯 유닛이 main에 있다. `21bd97e3`(비전) → `4ee544fd`(hc_fused 2048) → `0f690afe`(드래프터 전문가 2048/512)
+→ `6967fd4d`(QSA 6종 양쪽 폭) → `dbf0b75a`(게이트). 그 뒤 분할을 고친 커밋 세 개와 테스트 픽스스처 두 개.
+
+- QSA 분할은 adamant 서명으로 forwarder를 만든다. upstream의 thin `.cu`는 시그니처가 달라서 그대로 쓰면 링크가 안 붙는다.
+  body가 자기 entry point를 부르는 자리(scratch 크기, variant probe)는 자기 사본을 가리켜야 하므로 각 namespace에 선언을 먼저 둔다.
+- `q4_wide()`는 `inline`: TU마다 정의되면 LNK2005.
+- registry 픽스스처의 `expert_used_count`는 12였다. 기하학 포팅(`e47c209d`)이 1..10으로 묶었으므로 8로 옮겼다.
+
+### 검증 상태
+
+- 빌드: Windows(`D:\study\ai\adamant-a3b2` 워크트리, VS 2022·cuda 13.3·sm_89) `basalt` 타깃.
+  `D:\study\ai\adamant\bin\basalt.a3b.exe` md5 `86c34c0a7dc204c9ad356bc9be39c86f` (c9f10401). **실행하지 않았다.**
+- CPU 라벨 스위트: 73개 전부 통과 (`ctest -L cpu`, GPU 불필요). 커널 분할이 2560 경로를 건드리지 않았다는 1차 근거.
+- 그리디 A/B(2560 경로 수치 불변)는 `ab-*.bat`으로, 2048 서빙 실측은 서버를 띄워야 한다. 둘 다 운영 서버를 내려야 하는 작업.
+
+### 캐리어에 없어서 못 가져간 것
+
+- kMoe(2048)의 256-폭 indexer scorer: adamant의 indexer는 128폭 사본만 있다. 2048 팩의 indexer 폭이 256이면 게이트가 배정 전에 거부한다.
+- fp4 KV, video 경로: adamant에 해당 모드/입력이 없다.
+
+## 붕괴의 원인: PLE 해시 상수 (2026-12-06)
+
+증상은 생성 시작 후 토큰 반복(`thinking repeated one token 256 times`, `!` 더미)이고 spec 0/8·그리디 모두 동일했다.
+
+| | 팩(Qwen4-35B-A3B) | 엔진이 쓰던 값(Flash-Next) |
+|---|---|---|
+| PLE 표 | `per_layer_token_embd.weight` Q8_0 `[128, 160003584]` | `PLE_TABLE_ROWS = 320001536` |
+| `head_vocab_sizes` 합 | 160,003,086 (헤드당 약 1000만) | 320,001,536 (헤드당 약 2000만) |
+| `head_offsets` 최대 | 150,002,747 | 300,001,275 |
+| `layer_multipliers` | `[23703573157769, 20109073645365, 8052911324071]` | 동일 |
+
+행 인덱스는 `offset[h] + hash % vocab[h]`다. 엔진은 `ple_artifact_consts()`의 Flash-Next 값으로 1.6억 행 표를 인덱스해
+표 밖·엉뚱한 행을 읽었고, 그 값이 layer 1에 더해진다(`ple.layers = [1]`). dense 경로는 멀쩡하니 문장은 시작하고 PLE가 개입하면서 무너진다.
+PLE 표 파일은 필요 없다 — 표는 팩 안의 텐서이고, `--ple-gguf`가 없으면 엔진이 모델 파일에서 연다.
+
+Swift(Flash-Next) 팩 실측: `head_offsets`가 하드코딩본과 완전 동일, 표 320,001,536행 ≥ 합 320,001,446.
+그래서 메타데이터에서 읽어도 Swift는 같은 값을 받고 **비트 동일**이다.
+
+고친 것: `PleTable::read_consts`가 팩 메타데이터에서 `layer_multipliers`·`head_vocab_sizes`·`head_offsets`를 읽고,
+오프셋이 어휘 크기의 running sum인지, 표 행 수가 그 합 이상인지 검사한다. 어긋나면 서빙을 거부한다(조용한 붕괴 대신 원인 문구).
+로더(`src/models/qwen4exp/load/vision.cpp`)가 그 값을 쓰고 `ple_artifact_consts()`는 parity 테스트의 참조로만 남는다.
+테스트: `ple_reader_test --selftest`의 `read_consts_check` — 자체 값 복원, 표 1행 부족 거부, running sum 아닌 오프셋 거부, 메타데이터 없음 거부.
 
 ## 관련 문서
 

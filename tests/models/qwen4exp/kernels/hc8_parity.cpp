@@ -69,7 +69,23 @@ void expect(bool ok, const char* what) {
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     const bool bench = argc > 1 && std::string(argv[1]) == "--bench";
-    const int N = 2560, HC = 4, D = N * HC, LR = 320, TM = 8;
+    int n_arg = 2560, lr_arg = 320;   // a pack's own widths; the defaults are Flash-Next's
+    for (int i = 2; i < argc; ++i) {
+        if (std::string(argv[i]) == "--n-embd" && i + 1 < argc) n_arg = std::atoi(argv[++i]);
+        else if (std::string(argv[i]) == "--lr" && i + 1 < argc) lr_arg = std::atoi(argv[++i]);
+        else { std::fprintf(stderr, "usage: hc8_parity [--bench] [--n-embd N] [--lr N]\n"); return 2; }
+    }
+    const int N = n_arg, HC = 4, D = N * HC, LR = lr_arg, TM = 8;
+    std::printf("hc8_parity: geometry n_embd %d hc %d lr %d\n", N, HC, LR);
+    // the reads dispatch on the shape a load picked from the pack; the flags are this test's pack, so pick it here
+    int picked = -1;
+    for (int i = 0; i < basalt::models::qwen4exp::kShapeCount; ++i)
+        if (basalt::models::qwen4exp::kShapes[i].embd == N && basalt::models::qwen4exp::kShapes[i].lr == LR) picked = i;
+    if (picked < 0) {
+        std::fprintf(stderr, "hc8_parity: no built shape is %d wide with lr %d\n", N, LR);
+        return 2;
+    }
+    basalt::models::qwen4exp::active_shape_index_ref() = picked;
     const float EPS = 1e-6f;
     std::mt19937 rng(7);
     std::normal_distribution<float> nd(0.f, 1.f);
