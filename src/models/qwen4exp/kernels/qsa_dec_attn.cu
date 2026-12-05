@@ -26,7 +26,7 @@ using models::qwen4exp::kFlash;
 using models::qwen4exp::kMoe;
 
 // the copy whose compile-time constants match the active shape: query heads per KV head
-bool q4_wide() { return models::qwen4exp::active_shape().heads != 24; }
+inline bool q4_wide() { return models::qwen4exp::active_shape().heads != 24; }
 
 // the code once for each shape: Flash-Next's copy is the code it always had, the 2048-wide shape's has its own widths
 // the entry points, declared before the body so the body can reach its own copy
