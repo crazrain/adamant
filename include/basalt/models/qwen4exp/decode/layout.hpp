@@ -43,14 +43,31 @@ struct ModelGeometry {
     int64_t head_dim = 256;
     int64_t idx_q_heads = 4;
     int64_t idx_key_dim = 128;
+    int64_t idx_top_k = 2048;      ///< the indexer's budget in cells (a whole number of blocks)
+    int64_t idx_block = 4;         ///< cells pooled into one indexer key
+    int64_t n_rot = 64;            ///< rotated dims of an attention head (and of the indexer head)
 
     // gated residual, on every layer
     int64_t hc = 4;
     int64_t hc_lr = 320;
 
     // MoE, on every layer
-    int64_t n_expert = 512;
+    int64_t n_expert = 512;   ///< 0: a dense model
     int64_t n_ff = 640;
+    int64_t n_expert_used = 10;   ///< experts the router picks per token (`expert_used_count`)
+
+    /// The router's picks are renormalised to sum to one (`expert_weights_norm`).
+    bool norm_topk = true;
+    /// The GDN output gate is silu(z); false: sigmoid(z) (`ssm.output_gate_activation`).
+    bool gdn_gate_silu = false;
+
+    // the per-layer embeddings: one layer, a row width and an end id, all the pack's own
+    int64_t ple_layer = 1;
+    int64_t ple_dim = 160;
+    int64_t ple_eos = 248044;
+
+    bool dense() const { return n_expert == 0; }
+    int64_t ffn_width() const { return n_ff; }   ///< the width of the gated MLP a layer runs besides its routed experts
 
     int64_t hc_dim() const { return hc * n_embd; }
     /// `layer % qsa_interval == qsa_interval - 1` is full attention.  Derived, not a second list.
