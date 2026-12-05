@@ -141,10 +141,7 @@ bool QfnRequest::read_split(int64_t a0, int64_t b0, const SplitPlan& plan, bool&
                  basalt::core::session_copy_state(st->ss, *runtime_.rsp, runtime_.g, st->l0, st->l1, 0, a0,
                                                   [&](void* d, const void* sr, uint64_t nb) {
                                                       return st->state_in.copy(d, sr, nb, e);
-                                                  }, e,
-                                                  [&](void* d, size_t dp, const void* sr, size_t sp, size_t w, size_t r) {
-                                                      return st->state_in.copy_2d(d, dp, sr, sp, w, r, e);
-                                                  });
+                                                  }, e);
         }
         for (PromptStage* st : run) ok = ok && st->state_in.wait(e);
         if (!ok) {
@@ -280,10 +277,7 @@ bool QfnRequest::read_split(int64_t a0, int64_t b0, const SplitPlan& plan, bool&
             ok = ok && basalt::core::session_copy_state(*runtime_.rsp, st->ss, runtime_.g, st->l0, st->l1, a0, c_end,
                                                         [&](void* d, const void* sr, uint64_t nb) {
                                                             return st->state_back.copy(d, sr, nb, ce);
-                                                        }, ce,
-                                                        [&](void* d, size_t dp, const void* sr, size_t sp, size_t w, size_t r) {
-                                                            return st->state_back.copy_2d(d, dp, sr, sp, w, r, ce);
-                                                        });
+                                                        }, ce);
         for (PromptStage* st : run) ok = ok && st->state_back.wait(ce);
         if (!ok) {
             if (ce.empty()) ce = "prompt split: a stage's state back to the main session";
