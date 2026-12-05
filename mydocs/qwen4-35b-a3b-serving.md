@@ -225,19 +225,36 @@ basalt `9a084cc5`(per-layer embeddings at a 2048 hidden size, 22파일 +499/−4
 
 basalt의 커밋 단위 그대로. 폭이 다른 커널 가족은 아직 adamant가 단수 인스턴스다.
 
-| basalt 커밋 | 대상 | 크기 |
-|---|---|---|
-| `9a0d6dc9` | QSA 어텐션·인덱서·gate/residual 6종을 양쪽 폭으로(`*_body.inc` 6개 + `qsa_select_wide.cu`) | 17파일 +4155/−3820 |
-| `ca1c1dfa` | 드래프터 전문가를 2048/512로(`s2_expert_grouped_body.inc`) | 6파일 +990/−922 |
-| `14ce5c12` | fused 하이퍼커넥트 리드를 2048로(`hc_fused_a3b.cu`) | 8파일 +71/−14 |
-| `53535088` | Qwen4 비전 프로세서(`vision_geometry.hpp`) | 8파일 +70/−9 |
+| basalt 커밋 | 대상 | 크기 | 상태 |
+|---|---|---|---|
+| `9a0d6dc9` | QSA 어텐션·인덱서·gate/residual 6종을 양쪽 폭으로(`*_body.inc` 6개 + `qsa_select_wide.cu`) | 17파일 +4155/−3820 | 완료 `6967fd4d` |
+| `ca1c1dfa` | 드래프터 전문가를 2048/512로(`s2_expert_grouped_body.inc`) | 6파일 +990/−922 | 완료 `0f690afe` |
+| `14ce5c12` | fused 하이퍼커넥트 리드를 2048로(`hc_fused_a3b.cu`) | 8파일 +71/−14 | 완료 `4ee544fd` |
+| `53535088` | Qwen4 비전 프로세서(`vision_geometry.hpp`) | 8파일 +70/−9 | 완료 `21bd97e3` |
 
-다 끝나면 `qfn_run.cpp:244` 게이트를 풀어야 한다. PLE만으로는 팩이 뜨지 않는다.
+게이트(`qfn_run.cpp`)는 `dbf0b75a`에서 열렸다. 2048 폭을 받고, 캐리어에 없는 폭은 배정 전에 거부한다.
+
+### 2048 라운드 완료 (2026-12-05)
+
+다섯 유닛이 main에 있다. `21bd97e3`(비전) → `4ee544fd`(hc_fused 2048) → `0f690afe`(드래프터 전문가 2048/512)
+→ `6967fd4d`(QSA 6종 양쪽 폭) → `dbf0b75a`(게이트). 그 뒤 분할을 고친 커밋 세 개와 테스트 픽스스처 두 개.
+
+- QSA 분할은 adamant 서명으로 forwarder를 만든다. upstream의 thin `.cu`는 시그니처가 달라서 그대로 쓰면 링크가 안 붙는다.
+  body가 자기 entry point를 부르는 자리(scratch 크기, variant probe)는 자기 사본을 가리켜야 하므로 각 namespace에 선언을 먼저 둔다.
+- `q4_wide()`는 `inline`: TU마다 정의되면 LNK2005.
+- registry 픽스스처의 `expert_used_count`는 12였다. 기하학 포팅(`e47c209d`)이 1..10으로 묶었으므로 8로 옮겼다.
 
 ### 검증 상태
 
-- 빌드: Windows(`D:\study\ai\adamant-ple` 워크트리, VS 2022·cuda 89)에서 `basalt` 타깃만. 실행하지 않는다.
-- 그리디 A/B(2560 경로 수치 불변)는 빌드 후 `ab-*.bat`으로. 2048 경로는 게이트가 열리기 전까지 실측 불가.
+- 빌드: Windows(`D:\study\ai\adamant-a3b2` 워크트리, VS 2022·cuda 13.3·sm_89) `basalt` 타깃.
+  `D:\study\ai\adamant\bin\basalt.a3b.exe` md5 `86c34c0a7dc204c9ad356bc9be39c86f` (c9f10401). **실행하지 않았다.**
+- CPU 라벨 스위트: 73개 전부 통과 (`ctest -L cpu`, GPU 불필요). 커널 분할이 2560 경로를 건드리지 않았다는 1차 근거.
+- 그리디 A/B(2560 경로 수치 불변)는 `ab-*.bat`으로, 2048 서빙 실측은 서버를 띄워야 한다. 둘 다 운영 서버를 내려야 하는 작업.
+
+### 캐리어에 없어서 못 가져간 것
+
+- kMoe(2048)의 256-폭 indexer scorer: adamant의 indexer는 128폭 사본만 있다. 2048 팩의 indexer 폭이 256이면 게이트가 배정 전에 거부한다.
+- fp4 KV, video 경로: adamant에 해당 모드/입력이 없다.
 
 ## 관련 문서
 
