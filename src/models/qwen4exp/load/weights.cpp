@@ -55,6 +55,21 @@ int weights(Context& context) {
         } else {
             basalt::log::warn("basalt generate", "load total not computed: %s", err.c_str());
         }
+        df_bytes = basalt::core::Dflash2Drafter::plan_bytes(dc, g, std::max(o.batch, 1), srcs.dflash2.bytes, head_bytes);
+    }
+    if (planned) {
+        // a layer split loads each stage's layers (the dense bytes partition) and the drafter's own copy of the head
+        const bool draft_head = multi_gpu && !o.mtp.empty() && o.spec >= 2;
+        cuda0_fixed_bytes = pool_bytes + dense_bytes + head_bytes + (draft_head ? head_bytes : 0) + mtp_bytes + df_bytes +
+                            dense_i8.bytes(0, i8_hi, true) +
+                            basalt::core::Verifier::hc8_plan_bytes(
+                                [&](const std::string& n) {
+                                    return basalt::core::hc_fp8_loaded() ? n.rfind("blk.", 0) != 0 || std::atoll(n.c_str() + 4) < i8_hi
+                                                           : index_names.count(n) > 0;
+                                }, g);
+        model_bytes = cuda0_fixed_bytes + expert_total_bytes;
+    } else {
+        basalt::log::warn("basalt generate", "the model's size not computed: %s", err.c_str());
     }
     void* arena = nullptr;
     if (const cudaError_t ce = cudaMalloc(&arena, pool_bytes); ce != cudaSuccess) {
@@ -82,6 +97,9 @@ int weights(Context& context) {
     if (!wt.load(pack_files, arena, pool_bytes, err, skip.empty() ? nullptr : &skip)) {
         return fatal_start_error(err);
     }
+    // the 2048-wide shape's hyper-connection down and up matrices: the pack's FP8 copies, their only form
+    if (basalt::core::hc_fp8_loaded() && !basalt::core::hc_fp8_place(wt, 0, i8_hi, nullptr, *context.reads, err))
+        return fatal_start_error(err);
     // every tensor's shape and engine form against what the kernels read (skipped rows keep their metadata)
     if (!basalt::core::check_all(wt, g, err)) {
         return fatal_start_error(o.model + ": " + err);

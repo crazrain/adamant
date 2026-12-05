@@ -4,6 +4,7 @@
 #include "basalt/models/qwen4exp/kernels/router_top10.hpp"
 
 #include <cuda_fp16.h>
+#include <cuda_fp8.h>
 #include <cuda_runtime.h>
 #include <algorithm>
 
@@ -79,6 +80,81 @@ void gr_write_norm_rs(float* R, const float* bo, const float* inj, int64_t inj_l
         case kA3bShape: prefill_a3b::gr_write_norm_rs(R, bo, inj, inj_ld, w_norm_next, eps, rs, xn16, T, stream, xn16_lo); break;
         default: prefill_flash::gr_write_norm_rs(R, bo, inj, inj_ld, w_norm_next, eps, rs, xn16, T, stream, xn16_lo); break;
     }
+}
+void hc_read(uint16_t* R, const uint16_t* bo, float* inj, const float* w_norm, const uint16_t* w_inj, float eps, float* rs, uint16_t* xn16, int8_t* xq, float* xs, int64_t T, void* stream, const HcCombine* cb) {
+    switch (shape_index()) {
+        case kMoeShape: prefill_moe::hc_read(R, bo, inj, w_norm, w_inj, eps, rs, xn16, xq, xs, T, stream, cb); break;
+        case kA3bShape: prefill_a3b::hc_read(R, bo, inj, w_norm, w_inj, eps, rs, xn16, xq, xs, T, stream, cb); break;
+        default: prefill_flash::hc_read(R, bo, inj, w_norm, w_inj, eps, rs, xn16, xq, xs, T, stream, cb);
+    }
+}
+// the FP8 forms: the 2048-wide shape's (its packs' hc_fp8 section)
+void gr_up_mix_f8(const float* lo, uint8_t* lq, float* ls, const uint8_t* wq, const uint16_t* ws, const uint16_t* R, const float* rs, const float* w_norm, float* mixed, uint16_t* mixed16, uint16_t* mixed_h, int64_t T, void* stream) {
+    prefill_a3b::gr_up_mix_f8(lo, lq, ls, wq, ws, R, rs, w_norm, mixed, mixed16, mixed_h, T, stream);
+}
+void hc_read_f8(uint16_t* R, const uint16_t* bo, float* inj, const float* w_norm, const uint16_t* w_inj, float eps, float* rs, uint8_t* xq, float* xs, int64_t T, void* stream, const HcCombine* cb) {
+    prefill_a3b::hc_read_f8(R, bo, inj, w_norm, w_inj, eps, rs, xq, xs, T, stream, cb);
+}
+void r_widen(uint16_t* R, int64_t n, void* stream) {
+    switch (shape_index()) {
+        case kMoeShape: prefill_moe::r_widen(R, n, stream); break;
+        case kA3bShape: prefill_a3b::r_widen(R, n, stream); break;
+        default: prefill_flash::r_widen(R, n, stream);
+    }
+}
+void r_narrow(uint16_t* R, int64_t n, void* stream) {
+    switch (shape_index()) {
+        case kMoeShape: prefill_moe::r_narrow(R, n, stream); break;
+        case kA3bShape: prefill_a3b::r_narrow(R, n, stream); break;
+        default: prefill_flash::r_narrow(R, n, stream);
+    }
+}
+void gr_mix_r(const uint16_t* R, const float* rs, const float* w_norm, const float* gated, float* mixed, uint16_t* mixed16, int64_t T, void* stream, uint16_t* mixed_h, uint16_t* mixed16_lo) {
+    switch (shape_index()) {
+        case kMoeShape: prefill_moe::gr_mix_r(R, rs, w_norm, gated, mixed, mixed16, T, stream, mixed_h, mixed16_lo); break;
+        case kA3bShape: prefill_a3b::gr_mix_r(R, rs, w_norm, gated, mixed, mixed16, T, stream, mixed_h, mixed16_lo); break;
+        default: prefill_flash::gr_mix_r(R, rs, w_norm, gated, mixed, mixed16, T, stream, mixed_h, mixed16_lo);
+    }
+}
+bool gr_up_mix(const uint16_t* lo16, const uint16_t* w_up, const uint16_t* R, const float* rs, const float* w_norm, float* mixed, uint16_t* mixed16, int64_t T, void* stream, uint16_t* mixed_h, uint16_t* mixed16_lo) {
+    switch (shape_index()) {
+        case kMoeShape: return prefill_moe::gr_up_mix(lo16, w_up, R, rs, w_norm, mixed, mixed16, T, stream, mixed_h, mixed16_lo);
+        case kA3bShape: return prefill_a3b::gr_up_mix(lo16, w_up, R, rs, w_norm, mixed, mixed16, T, stream, mixed_h, mixed16_lo);
+        default: return prefill_flash::gr_up_mix(lo16, w_up, R, rs, w_norm, mixed, mixed16, T, stream, mixed_h, mixed16_lo);
+    }
+}
+namespace {
+__global__ void h_to_f_kernel(const uint16_t* __restrict__ x, float* __restrict__ y, int64_t n) {
+    const int64_t i = ((int64_t) blockIdx.x * blockDim.x + threadIdx.x) * 8;
+    if (i + 8 <= n) {
+        const uint4 u = *reinterpret_cast<const uint4*>(x + i);
+        const uint32_t w[4] = {u.x, u.y, u.z, u.w};
+        float f[8];
+#pragma unroll
+        for (int q = 0; q < 4; ++q) {
+            const float2 v = __half22float2(*reinterpret_cast<const __half2*>(&w[q]));
+            f[2 * q] = v.x; f[2 * q + 1] = v.y;
+        }
+        *reinterpret_cast<float4*>(y + i) = make_float4(f[0], f[1], f[2], f[3]);
+        *reinterpret_cast<float4*>(y + i + 4) = make_float4(f[4], f[5], f[6], f[7]);
+    } else {
+        for (int64_t j = i; j < n; ++j) y[j] = __half2float(__ushort_as_half(x[j]));
+    }
+}
+}  // namespace
+void h_to_f(const uint16_t* x, float* y, int64_t n, void* stream) {
+    if (n <= 0) return;
+    h_to_f_kernel<<<(unsigned) ((n + 8 * 256 - 1) / (8 * 256)), 256, 0, (cudaStream_t) stream>>>(x, y, n);
+}
+void warm_prompt_kernels() {
+
+    cudaFuncAttributes a;
+    (void) cudaFuncGetAttributes(&a, prefill_a3b::gr_broadcast_kernel);   // this file's kernels, every shape's copy
+    (void) cudaGetLastError();
+    basalt::kernels::gdn_prompt_warm();
+    basalt::kernels::native_qsa_indexer_warm();
+    basalt::kernels::qsa_prompt_union_warm();
+    fp4::warm();
 }
 void gr_silu(const float* lo, uint16_t* lo16, int64_t T, void* stream, uint16_t* lo16_lo) {
     switch (shape_index()) {
