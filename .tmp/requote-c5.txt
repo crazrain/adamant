@@ -1,0 +1,5 @@
+FILLER=19000
+requote run1: {"prompt_tokens": 5470, "output_tokens": 348, "finish": "stop", "requote_markers": 5, "out_len": 1069, "wall_s": 4.14, "ttft_s": 2.09, "decode_tps": 170.1, "src": "stream"}
+requote run2: {"prompt_tokens": 5470, "output_tokens": 348, "finish": "stop", "requote_markers": 5, "out_len": 1069, "wall_s": 3.12, "ttft_s": 1.89, "decode_tps": 281.9, "src": "stream"}
+requote run3: {"prompt_tokens": 5470, "output_tokens": 348, "finish": "stop", "requote_markers": 5, "out_len": 1069, "wall_s": 3.06, "ttft_s": 1.85, "decode_tps": 288.8, "src": "stream"}
+REQUOTE median decode_tps = 281.9  markers=5/5  prompt_tokens=5470
