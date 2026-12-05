@@ -1,4 +1,5 @@
 #include "basalt/models/qwen4exp/shared_names.hpp"
+#include "models/qwen4exp/meta.hpp"
 #include "context.hpp"
 
 namespace basalt::models::qwen4exp::generate {
@@ -11,7 +12,12 @@ int model(Context& context) {
     auto& rope_cfg = *context.rope_cfg;
     auto& err = *context.err;
 
-    basalt::core::ModelGeometry g;   // canonical defaults; the model file overrides the MoE shape below
+    basalt::core::ModelGeometry g;   // the model file's metadata sets it here; the load's gate has already picked the shape from it
+    {
+        const basalt::GgufFile pack_meta(o.native_shards.front());
+        const std::string refused = geometry_from_meta(pack_meta, g);
+        if (!refused.empty()) return fatal_start_error(o.model + ": " + refused);
+    }
     int64_t K = 10;
     // THE ROPE CONFIG RESOLVES HERE, BEFORE ANY WEIGHT MOVES - the CLI and the model file have both spoken,
     // and `session_init` below builds the rope table from it and captures the kernels reading its constants
@@ -117,9 +123,8 @@ int model(Context& context) {
                                  "--serve also takes 0) and --prefill CHUNK", o.model.c_str());
             return 2;
         }
-        const basalt::core::ModelGeometry g0;
         const auto embed_t0 = std::chrono::steady_clock::now();
-        if (!native_embed.load(o.native_shards, g0.n_embd, 248320, err)) {
+        if (!native_embed.load(o.native_shards, g.n_embd, 248320, err)) {
             return fatal_start_error(err);
         }
         basalt::core::set_native_embed(&native_embed);
