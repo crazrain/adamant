@@ -28,7 +28,7 @@ using models::qwen4exp::kMoe;
 // the copy whose compile-time constants match the active shape: query heads per KV head
 bool q4_wide() { return models::qwen4exp::active_shape().heads != 24; }
 
-// the code once for each shape: Flash-Next's copy is the code it always had, Qwen4-MoE's has its own widths
+// the code once for each shape: Flash-Next's copy is the code it always had, the 2048-wide shape's has its own widths
 #define Q4_NS q4_flash
 #define Q4_SHAPE kFlash
 #include "qsa_dec_attn_body.inc"
@@ -44,10 +44,16 @@ bool q4_wide() { return models::qwen4exp::active_shape().heads != 24; }
 bool qsa_dec_attn_supported(const QsaAttnPools& pools, const QsaShapes& s) {
     return !q4_wide() ? q4_flash::qsa_dec_attn_supported(pools, s) : q4_moe::qsa_dec_attn_supported(pools, s);
 }
-void qsa_dec_attn(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps, int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream, const float* q_full, float* attn_gated, void* xq, void* merge_after) {
+
+void qsa_dec_attn(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps, int64_t cap,
+                  const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream, const float* q_full,
+                  float* attn_gated, void* xq, void* merge_after) {
     !q4_wide() ? q4_flash::qsa_dec_attn(q, pools, ids, steps, cap, s, scratch, attn, n_q, stream, q_full, attn_gated, xq, merge_after) : q4_moe::qsa_dec_attn(q, pools, ids, steps, cap, s, scratch, attn, n_q, stream, q_full, attn_gated, xq, merge_after);
 }
-void qsa_dec_attn_seg(const float* q, const QsaSegTable& t, bool int8, const int32_t* ids, const int32_t* steps, int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream, const float* q_full, float* attn_gated, void* xq) {
+
+void qsa_dec_attn_seg(const float* q, const QsaSegTable& t, bool int8, const int32_t* ids, const int32_t* steps,
+                      int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream,
+                      const float* q_full, float* attn_gated, void* xq) {
     !q4_wide() ? q4_flash::qsa_dec_attn_seg(q, t, int8, ids, steps, cap, s, scratch, attn, n_q, stream, q_full, attn_gated, xq) : q4_moe::qsa_dec_attn_seg(q, t, int8, ids, steps, cap, s, scratch, attn, n_q, stream, q_full, attn_gated, xq);
 }
 

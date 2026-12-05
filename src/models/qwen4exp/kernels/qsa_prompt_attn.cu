@@ -25,7 +25,7 @@ using models::qwen4exp::kMoe;
 // the copy whose compile-time constants match the active shape: query heads per KV head
 bool q4_wide() { return models::qwen4exp::active_shape().heads != 24; }
 
-// the code once for each shape: Flash-Next's copy is the code it always had, Qwen4-MoE's has its own widths
+// the code once for each shape: Flash-Next's copy is the code it always had, the 2048-wide shape's has its own widths
 #define Q4_NS q4_flash
 #define Q4_SHAPE kFlash
 #include "qsa_prompt_attn_body.inc"
@@ -38,7 +38,8 @@ bool q4_wide() { return models::qwen4exp::active_shape().heads != 24; }
 #undef Q4_SHAPE
 
 // the entry points, to the active shape's copy
-bool qsa_prompt_attn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps, int64_t cap, const QsaShapes& s, float* attn, int64_t n_q, void* stream) {
+bool qsa_prompt_attn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
+                           int64_t cap, const QsaShapes& s, float* attn, int64_t n_q, void* stream) {
     return !q4_wide() ? q4_flash::qsa_prompt_attn_batch(q, pools, ids, steps, cap, s, attn, n_q, stream) : q4_moe::qsa_prompt_attn_batch(q, pools, ids, steps, cap, s, attn, n_q, stream);
 }
 

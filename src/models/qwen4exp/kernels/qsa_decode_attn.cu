@@ -21,7 +21,7 @@ using models::qwen4exp::kMoe;
 // the copy whose compile-time constants match the active shape: query heads per KV head
 bool q4_wide() { return models::qwen4exp::active_shape().heads != 24; }
 
-// the code once for each shape: Flash-Next's copy is the code it always had, Qwen4-MoE's has its own widths
+// the code once for each shape: Flash-Next's copy is the code it always had, the 2048-wide shape's has its own widths
 #define Q4_NS q4_flash
 #define Q4_SHAPE kFlash
 #include "qsa_decode_attn_body.inc"
@@ -34,14 +34,18 @@ bool q4_wide() { return models::qwen4exp::active_shape().heads != 24; }
 #undef Q4_SHAPE
 
 // the entry points, to the active shape's copy
-void qsa_decode_attn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps, int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream) {
-    !q4_wide() ? q4_flash::qsa_decode_attn_batch(q, pools, ids, steps, cap, s, scratch, attn, n_q, stream) : q4_moe::qsa_decode_attn_batch(q, pools, ids, steps, cap, s, scratch, attn, n_q, stream);
-}
 uint64_t qsa_decode_attn_scratch_floats(int64_t cap, const QsaShapes& s) {
     return !q4_wide() ? q4_flash::qsa_decode_attn_scratch_floats(cap, s) : q4_moe::qsa_decode_attn_scratch_floats(cap, s);
 }
-void qsa_decode_attn_step(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* step, int64_t cap, const QsaShapes& s, float* scratch, float* attn, void* stream) {
+
+void qsa_decode_attn_step(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* step,
+                          int64_t cap, const QsaShapes& s, float* scratch, float* attn, void* stream) {
     !q4_wide() ? q4_flash::qsa_decode_attn_step(q, pools, ids, step, cap, s, scratch, attn, stream) : q4_moe::qsa_decode_attn_step(q, pools, ids, step, cap, s, scratch, attn, stream);
+}
+
+void qsa_decode_attn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
+                           int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream) {
+    !q4_wide() ? q4_flash::qsa_decode_attn_batch(q, pools, ids, steps, cap, s, scratch, attn, n_q, stream) : q4_moe::qsa_decode_attn_batch(q, pools, ids, steps, cap, s, scratch, attn, n_q, stream);
 }
 
 }  // namespace basalt::kernels

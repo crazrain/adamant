@@ -26,7 +26,7 @@ using models::qwen4exp::kMoe;
 // the copy whose compile-time constants match the active shape: the indexer head width
 bool q4_wide() { return models::qwen4exp::active_shape().idx_dim == 256; }
 
-// the code once for each shape: Flash-Next's copy is the code it always had, Qwen4-MoE's has its own widths
+// the code once for each shape: Flash-Next's copy is the code it always had, the 2048-wide shape's has its own widths
 #define Q4_NS q4_flash
 #define Q4_SHAPE kFlash
 #include "qsa_dec_fused_body.inc"
@@ -42,14 +42,18 @@ bool q4_wide() { return models::qwen4exp::active_shape().idx_dim == 256; }
 bool qsa_dec_fused_supported(const QsaShapes& s) {
     return !q4_wide() ? q4_flash::qsa_dec_fused_supported(s) : q4_moe::qsa_dec_fused_supported(s);
 }
+
 void qsa_dec_kv_post(const QsaDecKvPost& a, int n, const QsaShapes& s, const RopeScaling& scaling, void* stream) {
     !q4_wide() ? q4_flash::qsa_dec_kv_post(a, n, s, scaling, stream) : q4_moe::qsa_dec_kv_post(a, n, s, scaling, stream);
 }
-void qsa_dec_kv_post_seg(const QsaDecKvPost& a, const QsaSegTable& t, int n, const QsaShapes& s, const RopeScaling& scaling, bool int8, void* stream) {
-    !q4_wide() ? q4_flash::qsa_dec_kv_post_seg(a, t, n, s, scaling, int8, stream) : q4_moe::qsa_dec_kv_post_seg(a, t, n, s, scaling, int8, stream);
-}
+
 void qsa_dec_q_post(const QsaDecQPost& a, int n, const QsaShapes& s, const RopeScaling& scaling, void* stream) {
     !q4_wide() ? q4_flash::qsa_dec_q_post(a, n, s, scaling, stream) : q4_moe::qsa_dec_q_post(a, n, s, scaling, stream);
+}
+
+void qsa_dec_kv_post_seg(const QsaDecKvPost& a, const QsaSegTable& t, int n, const QsaShapes& s,
+                         const RopeScaling& scaling, void* stream) {
+    !q4_wide() ? q4_flash::qsa_dec_kv_post_seg(a, t, n, s, scaling, stream) : q4_moe::qsa_dec_kv_post_seg(a, t, n, s, scaling, stream);
 }
 
 }  // namespace basalt::kernels
