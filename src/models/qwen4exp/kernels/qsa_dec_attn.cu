@@ -29,11 +29,34 @@ using models::qwen4exp::kMoe;
 bool q4_wide() { return models::qwen4exp::active_shape().heads != 24; }
 
 // the code once for each shape: Flash-Next's copy is the code it always had, the 2048-wide shape's has its own widths
+// the entry points, declared before the body so the body can reach its own copy
+namespace q4_flash {
+bool qsa_dec_attn_supported(const QsaAttnPools& pools, const QsaShapes& s);
+void qsa_dec_attn(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps, int64_t cap,
+                  const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream, const float* q_full,
+                  float* attn_gated, void* xq, void* merge_after);
+void qsa_dec_attn_seg(const float* q, const QsaSegTable& t, bool int8, const int32_t* ids, const int32_t* steps,
+                      int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream,
+                      const float* q_full, float* attn_gated, void* xq);
+}
+
 #define Q4_NS q4_flash
 #define Q4_SHAPE kFlash
 #include "qsa_dec_attn_body.inc"
 #undef Q4_NS
 #undef Q4_SHAPE
+
+// the entry points, declared before the body so the body can reach its own copy
+namespace q4_moe {
+bool qsa_dec_attn_supported(const QsaAttnPools& pools, const QsaShapes& s);
+void qsa_dec_attn(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps, int64_t cap,
+                  const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream, const float* q_full,
+                  float* attn_gated, void* xq, void* merge_after);
+void qsa_dec_attn_seg(const float* q, const QsaSegTable& t, bool int8, const int32_t* ids, const int32_t* steps,
+                      int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream,
+                      const float* q_full, float* attn_gated, void* xq);
+}
+
 #define Q4_NS q4_moe
 #define Q4_SHAPE kMoe
 #include "qsa_dec_attn_body.inc"

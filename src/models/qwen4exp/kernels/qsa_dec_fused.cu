@@ -27,11 +27,30 @@ using models::qwen4exp::kMoe;
 bool q4_wide() { return models::qwen4exp::active_shape().idx_dim == 256; }
 
 // the code once for each shape: Flash-Next's copy is the code it always had, the 2048-wide shape's has its own widths
+// the entry points, declared before the body so the body can reach its own copy
+namespace q4_flash {
+bool qsa_dec_fused_supported(const QsaShapes& s);
+void qsa_dec_kv_post(const QsaDecKvPost& a, int n, const QsaShapes& s, const RopeScaling& scaling, void* stream);
+void qsa_dec_q_post(const QsaDecQPost& a, int n, const QsaShapes& s, const RopeScaling& scaling, void* stream);
+void qsa_dec_kv_post_seg(const QsaDecKvPost& a, const QsaSegTable& t, int n, const QsaShapes& s,
+                         const RopeScaling& scaling, void* stream);
+}
+
 #define Q4_NS q4_flash
 #define Q4_SHAPE kFlash
 #include "qsa_dec_fused_body.inc"
 #undef Q4_NS
 #undef Q4_SHAPE
+
+// the entry points, declared before the body so the body can reach its own copy
+namespace q4_moe {
+bool qsa_dec_fused_supported(const QsaShapes& s);
+void qsa_dec_kv_post(const QsaDecKvPost& a, int n, const QsaShapes& s, const RopeScaling& scaling, void* stream);
+void qsa_dec_q_post(const QsaDecQPost& a, int n, const QsaShapes& s, const RopeScaling& scaling, void* stream);
+void qsa_dec_kv_post_seg(const QsaDecKvPost& a, const QsaSegTable& t, int n, const QsaShapes& s,
+                         const RopeScaling& scaling, void* stream);
+}
+
 #define Q4_NS q4_moe
 #define Q4_SHAPE kMoe
 #include "qsa_dec_fused_body.inc"

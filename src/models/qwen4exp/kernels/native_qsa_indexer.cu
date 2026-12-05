@@ -39,11 +39,38 @@ using models::qwen4exp::kMoe;
 bool q4_wide() { return models::qwen4exp::active_shape().idx_dim == 256; }
 
 // the code once for each shape: Flash-Next's copy is the code it always had, the 2048-wide shape's has its own widths
+// the entry points, declared before the body so the body can reach its own copy
+namespace q4_flash {
+void native_qsa_indexer_append_batch(const float* raw, int64_t n, int64_t p0, int32_t pos_base, const float* gamma,
+                                     float epsilon, const QsaIndexerBuffers& b, const QsaShapes& s, int64_t max_cells,
+                                     const RopeScaling& scaling, void* stream);
+void native_qsa_indexer_commit_layers(const QsaCommitLayers& a, const QsaShapes& s, const RopeScaling& scaling,
+                                      void* stream);
+void native_qsa_indexer_append(const float* raw, const int32_t* relative_pos_device, int32_t pos_base,
+                               const float* gamma, float epsilon, const QsaIndexerBuffers& b,
+                               const QsaShapes& s, int64_t max_cells, const RopeScaling& scaling, void* stream);
+void native_qsa_indexer_commit_seg(const QsaSegCommit& a, const QsaShapes& s, const RopeScaling& scaling, void* stream);
+}
+
 #define Q4_NS q4_flash
 #define Q4_SHAPE kFlash
 #include "native_qsa_indexer_body.inc"
 #undef Q4_NS
 #undef Q4_SHAPE
+
+// the entry points, declared before the body so the body can reach its own copy
+namespace q4_moe {
+void native_qsa_indexer_append_batch(const float* raw, int64_t n, int64_t p0, int32_t pos_base, const float* gamma,
+                                     float epsilon, const QsaIndexerBuffers& b, const QsaShapes& s, int64_t max_cells,
+                                     const RopeScaling& scaling, void* stream);
+void native_qsa_indexer_commit_layers(const QsaCommitLayers& a, const QsaShapes& s, const RopeScaling& scaling,
+                                      void* stream);
+void native_qsa_indexer_append(const float* raw, const int32_t* relative_pos_device, int32_t pos_base,
+                               const float* gamma, float epsilon, const QsaIndexerBuffers& b,
+                               const QsaShapes& s, int64_t max_cells, const RopeScaling& scaling, void* stream);
+void native_qsa_indexer_commit_seg(const QsaSegCommit& a, const QsaShapes& s, const RopeScaling& scaling, void* stream);
+}
+
 #define Q4_NS q4_moe
 #define Q4_SHAPE kMoe
 #include "native_qsa_indexer_body.inc"

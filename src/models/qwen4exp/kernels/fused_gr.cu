@@ -27,11 +27,32 @@ using models::qwen4exp::kMoe;
 bool q4_wide() { return models::qwen4exp::active_shape().embd != 2560; }
 
 // the code once for each shape: Flash-Next's copy is the code it always had, the 2048-wide shape's has its own widths
+// the entry points, declared before the body so the body can reach its own copy
+namespace q4_flash {
+bool fused_gr_supported(int64_t n_embd, int64_t hc, int64_t hc_lr);
+void fused_gr_read(const FusedGrArgs& a, void* stream);
+void fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, void* stream, unsigned long long* stamp_buf,
+                         int stamp_i0);
+void fused_gr_check();
+int fused_gr_variant();
+}
+
 #define Q4_NS q4_flash
 #define Q4_SHAPE kFlash
 #include "fused_gr_body.inc"
 #undef Q4_NS
 #undef Q4_SHAPE
+
+// the entry points, declared before the body so the body can reach its own copy
+namespace q4_moe {
+bool fused_gr_supported(int64_t n_embd, int64_t hc, int64_t hc_lr);
+void fused_gr_read(const FusedGrArgs& a, void* stream);
+void fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, void* stream, unsigned long long* stamp_buf,
+                         int stamp_i0);
+void fused_gr_check();
+int fused_gr_variant();
+}
+
 #define Q4_NS q4_moe
 #define Q4_SHAPE kMoe
 #include "fused_gr_body.inc"
