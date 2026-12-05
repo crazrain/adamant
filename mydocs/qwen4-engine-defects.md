@@ -32,6 +32,24 @@ q4fix-check.bat --tokens 300 --repeat 3          # diverges
 q4fix-check.bat --tokens 300 --repeat 3 --pin    # still diverges
 ```
 
+The two fixes carried from upstream do not change it. Measured on an engine carrying the adaptive-copy
+join (`1c15c2ce`) and the `route_prior` grid-dependency order (`be8ad0a2`), the same three fixtures
+diverge at the same tokens (3 / 0 / 1), and the replies are again whole different texts. The 9 runs are
+all coherent and on topic, so this is not degeneration: the decode is a stable distribution, not a fixed
+point.
+
+An atomic-accumulation explanation does not hold: the atomics in the `qwen4exp` kernels are counters and
+flags (work-stealing queues, page-table claims, an error accumulator), not sums of the output.
+
+The remaining variable between runs is the shape of the work, not its placement: with `--spec 7` the
+verify window is as wide as the drafts accepted, so the same position is computed in a batch of a
+different width from run to run, and a reduction over a different shape rounds differently. `--spec 0`
+removes that variable and is the isolation arm.
+
+```
+q4race.bat --spec 0                              # no verify windows: fixed single-token shape
+```
+
 ## 2. RAM grows per request until the machine stalls
 
 Observed twice:
