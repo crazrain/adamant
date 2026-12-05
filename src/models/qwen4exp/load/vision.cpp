@@ -18,7 +18,7 @@ int vision(Context& context) {
     // is a mapping of the ORIGINAL second GGUF shard, the six weights are already loaded in the arena, and the
     // three buffers are the only allocation.
     basalt::kernels::PleTable ple_table;
-    std::vector<float> ple_emb_host((size_t) basalt::kernels::NG_N_EMBD);
+    std::vector<float> ple_emb_host((size_t) basalt::kernels::ple_n_embd());
     float* ple_emb_dev = nullptr;
     float* ple_scratch = nullptr;
     {
@@ -39,6 +39,13 @@ int vision(Context& context) {
         }
         if (!ple_table.open(o.ple_gguf.empty() ? o.model : o.ple_gguf, err, pio)) {
             return fatal_start_error(err);
+        }
+        // a token's sixteen rows are one hidden-wide vector: the table's row width is the model's (n_embd / 16)
+        if ((int64_t) ple_table.head_dim() * basalt::kernels::PLE_N_HEADS != g.n_embd) {
+            basalt::log::error("basalt generate", "%s: the n-gram table's rows are %d wide; the model's hidden size %lld needs %lld",
+                               o.model.c_str(), ple_table.head_dim(), (long long) g.n_embd,
+                               (long long) (g.n_embd / basalt::kernels::PLE_N_HEADS));
+            return 1;
         }
         if (pio.mode == basalt::kernels::PleIo::Direct) {
             // --ple-io direct's random reads (up to --ple-inflight at once) are for SSDs; a rotational disk can take
@@ -114,7 +121,7 @@ int vision(Context& context) {
         // `ss.ple.hist` and the ready() check wait for `session_init`, which carves the history - the session is
         // allocated after the layer-split search (see the carve), and the wiring lands there
         ss.ple.emb_host = ple_emb_host.data();
-        if (cudaMalloc((void**) &ple_emb_dev, (size_t) basalt::kernels::NG_N_EMBD * 4) != cudaSuccess ||
+        if (cudaMalloc((void**) &ple_emb_dev, (size_t) basalt::kernels::ple_n_embd() * 4) != cudaSuccess ||
             cudaMalloc((void**) &ple_scratch, basalt::core::ple_run_scratch_bytes()) != cudaSuccess) {
             basalt::log::error("basalt generate", "the PLE buffers failed");
             return 1;
