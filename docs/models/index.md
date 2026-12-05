@@ -25,3 +25,8 @@ switch. Several entries can share one address ([router](../configuration/models.
 
 The adapter registry in `src/models/builtin.cpp` is the list of architectures the engine can run; a model's own code lives in
 `src/models/<model>` ([adding a model](../adding-a-model.md)).
+
+A pack of architecture `qwen4exp` whose metadata names `tokenizer.chat_protocol: qwen4` (a pack converted without that key is
+told by its `qwen4` pre-tokenizer) renders its prompts with the model's own chat encoder (`serve/models/qwen4_encoding.py`):
+it carries no Jinja template, writes thinking compactly (no newlines between the reasoning, the answer and a call) and states
+the reasoning effort in its system turn.

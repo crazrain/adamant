@@ -220,9 +220,11 @@ def _keep_tool_result_wrap(content, tags: dict[str, str]):
             [{**content[-1], "text": wrap(texts[-1], False, True)}])
 
 
-def mark_think_literals(messages: list[dict], tools: list[dict] | None, tags: dict[str, str] = LITERAL_TAGS):
+def mark_think_literals(messages: list[dict], tools: list[dict] | None, tags: dict[str, str] = LITERAL_TAGS,
+                        strict: bool = False):
     """(messages, tools, changed) with literal tags in their text swapped for `tags`' marks; unchanged objects come
-    back when there are none. An assistant message opening with a whole <think>...</think> block keeps it."""
+    back when there are none. An assistant message opening with a whole <think>...</think> block keeps it. `strict`:
+    no message keeps a tag, as in an encoder that reads all message text as data."""
     if not _has_tag(messages, tags) and not _has_tag(tools, tags):
         return messages, tools, False
     out = []
@@ -230,19 +232,20 @@ def mark_think_literals(messages: list[dict], tools: list[dict] | None, tags: di
     for m in messages:
         m = dict(m)
         content = m.get("content")
-        mine = own if m.get("role") == "assistant" else tags
+        mine = tags if strict or m.get("role") != "assistant" else own
         for k, v in m.items():
             if k != "role":
                 m[k] = _mark_deep(v, mine)
-        if m.get("role") == "user":
-            kept = _keep_tool_result_wrap(content, tags)
-            if kept is not None:
-                m["content"] = kept
-        if m.get("role") == "assistant" and isinstance(content, str) and content.lstrip().startswith("<think>") \
-                and "</think>" in content:
-            i, j = content.index("<think>") + len("<think>"), content.index("</think>")
-            m["content"] = (content[:i] + _mark(content[i:j], own) + "</think>" +
-                            _mark(content[j + len("</think>"):], own))
+        if not strict:
+            if m.get("role") == "user":
+                kept = _keep_tool_result_wrap(content, tags)
+                if kept is not None:
+                    m["content"] = kept
+            if m.get("role") == "assistant" and isinstance(content, str) and content.lstrip().startswith("<think>") \
+                    and "</think>" in content:
+                i, j = content.index("<think>") + len("<think>"), content.index("</think>")
+                m["content"] = (content[:i] + _mark(content[i:j], own) + "</think>" +
+                                _mark(content[j + len("</think>"):], own))
         out.append(m)
     return out, _mark_deep(tools, tags), True
 
@@ -265,6 +268,15 @@ def unmark_think_literals(prompt: str, tags: dict[str, str] = LITERAL_TAGS) -> t
         pos = m.end()
     out.append(prompt[pos:])
     return "".join(out), spans
+
+
+def preserve_kwargs(value) -> dict:
+    """llama.cpp's chat_template_kwargs.preserve_reasoning: keep earlier turns' thinking in the prompt."""
+    if value is None:
+        return {}
+    if not isinstance(value, bool):
+        raise ValueError(f"preserve_reasoning: expected true or false, not {value!r}")
+    return {"preserve_reasoning": value}
 
 
 def _late_system_to_user(messages: list[dict]) -> list[dict]:
@@ -405,12 +417,24 @@ def openai_to_messages(req: dict) -> tuple[list[dict], list[dict] | None, dict]:
     # "reasoning_effort", or Responses-style "reasoning": {"effort": ...}
     reasoning = req.get("reasoning") if isinstance(req.get("reasoning"), dict) else {}
     kwargs.update(effort_kwargs(req.get("reasoning_effort") or reasoning.get("effort")))
-    # chat_template_kwargs: enable_thinking / reasoning_effort
-    for k, v in (req.get("chat_template_kwargs") or {}).items():
-        if k == "enable_thinking" and not v:
-            kwargs = {"enable_thinking": False}
-        elif k == "reasoning_effort" and "enable_thinking" not in kwargs:
-            kwargs.update(effort_kwargs(v))
+    if reasoning.get("enabled") is False:                 # the generic off switch; true is the route's default
+        kwargs["enable_thinking"] = False
+    if req.get("enable_thinking") is False:               # the top-level switch (vLLM, DashScope); true is the default
+        kwargs["enable_thinking"] = False
+    template_kw = req.get("chat_template_kwargs")
+    template_kw = {} if template_kw is None else template_kw
+    if not isinstance(template_kw, dict):
+        raise ValueError("chat_template_kwargs must be an object")
+    if "reasoning_effort" in template_kw:
+        kwargs.update(effort_kwargs(template_kw["reasoning_effort"]))
+    # chat_template_kwargs.thinking is Qwen4's own name for enable_thinking and wins over it
+    if "enable_thinking" in template_kw and "thinking" not in template_kw and not template_kw["enable_thinking"]:
+        kwargs["enable_thinking"] = False
+    elif "thinking" in template_kw and not template_kw["thinking"]:
+        kwargs["enable_thinking"] = False
+    if kwargs.get("enable_thinking") is False:
+        kwargs = {"enable_thinking": False}
+    kwargs.update(preserve_kwargs(template_kw.get("preserve_reasoning")))
     return _late_system_to_user(messages), tools, kwargs
 
 
@@ -762,6 +786,8 @@ def parse_tool_call(body: str, schema: dict | None = None) -> ToolCall:
 class OutputParser:
     """Incremental parser of model text: feed deltas, get events; a split tag is held until complete."""
 
+    trim_newlines = True        # newlines after </think> and before a call are not the answer's text (those after a call never are)
+
     def __init__(self, thinking: bool = True, tools: list[dict] | None = None, stream_tools: bool = False):
         self.state = "reasoning" if thinking else "content"
         self.buf = ""
@@ -984,7 +1010,7 @@ class OutputParser:
                 if i:
                     out.append(self._reasoning(self.buf[:i]))
                 self.buf = self.buf[i + len(THINK_END):]
-                self.state, self.lead = "content", True
+                self.state, self.lead = "content", self.trim_newlines
                 self.fence, self.line, self.ticks = "", "", 0     # the answer's own text starts here
             elif self.state == "content":
                 if self.lead:                                   # newlines after </think> or a call
@@ -997,7 +1023,7 @@ class OutputParser:
                 if i < 0:
                     # hold a partial tag and the newlines before it: a following tool call drops them
                     j = len(self.buf) - self._hold(self.buf, (CALL_START,))
-                    while j > 0 and self.buf[j - 1] == "\n":
+                    while self.trim_newlines and j > 0 and self.buf[j - 1] == "\n":
                         j -= 1
                     if j > 0:
                         out.append(Event("content", self._track(self.buf[:j])))
@@ -1012,8 +1038,8 @@ class OutputParser:
                     out.append(Event("content", self._track(self.buf[:i + len(CALL_START)])))
                     self.buf = self.buf[i + len(CALL_START):]
                     continue
-                if i and self.buf[:i].strip():
-                    out.append(Event("content", self._track(self.buf[:i].rstrip("\n"))))
+                if i and (self.buf[:i].strip() or not self.trim_newlines):
+                    out.append(Event("content", self._track(self.buf[:i].rstrip("\n") if self.trim_newlines else self.buf[:i])))
                 self.buf = self.buf[i + len(CALL_START):]
                 self.state = "call"
             else:
