@@ -801,4 +801,6 @@ void split_q(const float* q_full, float* q, int64_t T, void* stream) {
 void gate_attn(const float* attn, const float* q_full, uint16_t* out16, int64_t T, void* stream) {
     gate_attn_kernel<<<blocks_for(T * NH * 256), 256, 0, (cudaStream_t) stream>>>(attn, q_full, out16, T);
     check("gate_attn");
+}
+
 }  // namespace Q4_NS

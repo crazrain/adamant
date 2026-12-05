@@ -414,4 +414,6 @@ void gdn_recurrence(float* state, const float* h, const float* gate, const float
         gdn_out_norm_kernel<<<dim3((unsigned) T, HV), S, 0, s>>>(z, gamma, eps, y, y16);
     }
     check("gdn_recurrence");
+}
+
 }  // namespace Q4_NS
