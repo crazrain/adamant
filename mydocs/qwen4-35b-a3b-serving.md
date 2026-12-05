@@ -288,3 +288,34 @@ Swift(Flash-Next) 팩 실측: `head_offsets`가 하드코딩본과 완전 동일
 - [upstream-porting-plan](upstream-porting-plan.md) · [upstream-triage-20261123](upstream-triage-20261123.md)
 - basalt 쪽 원문: `docs/models/qwen4-35b-a3b.md`, `docs/models/qwen4-moe.md`,
   `docs/precision/qwen4-35b-a3b.md`
+
+## 서빙 시도로 드러난 게이트 (2026-12-05)
+
+`bin\basalt.a3b.exe serve --config qwen4-35b-a3b-q8.config`를 순서대로 올리며 막힌 지점과 그 원인.
+로그의 `(... MiB of ... MiB VRAM free on this GPU)`는 요청량이 아니라 남은/전체 VRAM 문구다.
+
+| 순서 | 막힌 문구 | 원인 | 처리 |
+|---|---|---|---|
+| 1 | `native embedding: token_embd.weight is absent, of another shape, ...` | `model.cpp`가 임베드에 **기본 생성 기하학**(2560)의 폭을 넘겼다. 팩은 2048 | 팩 meta로 `g`를 채운다. 같은 `g`가 expert profile 키(`n_layers`,`n_expert`)와 `context.g`에도 들어간다 — `b5e3116c` |
+| 2 | (서빙 전 정적 발견) A3B 팩이 kMoe 사본으로 배정됨 | `fused_gr`는 전문가 폭과 hc low-rank를 상수로 삼는다. kA3b는 (512, 256)로 kFlash(640,320)·kMoe(512,320)과 모두 다르다 | `q4_a3b` 사본과 3방향 switch, 공유 사본 5개 파일에 폭을 박는 `static_assert` — `a0d15827`, `774682f9` |
+| 3 | `mtp: ... is missing or shorter than the draft layer's experts` | 드래프터에 **정규 기하학 기본값**(512 전문가, 2560/640)을 넘겨 기대 크기가 675 MiB, 팩의 mtp experts 섹션은 216 MiB | upstream의 `MtpDrafter::draft_geometry`(폭은 모델 것, 드래프터 전문가 수는 섹션 크기 ÷ blob 크기) — `16fc4ab6` |
+| 4 | `prefill: geometry differs from the artifact's` | prompt 커널이 2560을 컴파일 상수로 가진다 | `common.hpp`의 폭을 런타임 `g_dims`로(upstream의 `Dims`/`sync_dims`), 두 파일(`kernels.cu`, `gdn_chunked.cu`)을 shape별 사본 + dispatch로 — `031b1f26`, `d995536c`, `fc86b71a` |
+
+4까지 지나면 로딩은 성공한다: `loaded 34.5GiB 48.1s cuda0=2.6GiB ram=31.9GiB`, `kv 0.5/3.3GiB cuda0 elastic`.
+prefill **실행** 자체는 아직 검증되지 않았다.
+
+### shape 분할 규칙
+
+- 폭을 컴파일 상수로 쓰는 파일만 사본을 늘린다. `kernels_body.inc`·`gdn_chunked_body.inc`는 `Q4_NS`/`Q4_SHAPE`를 정의해 3번 포함하고,
+  entry point는 `shape_index()` switch로 active 사본에 간다. Flash-Next 사본은 예전 코드 그대로다.
+- host 쪽 크기 계산은 런타임 폭(`sync_dims`를 `init`·`bytes_needed`·`layout_fits`에서 부른다).
+- 상수로 남는 것: head 폭 256, GDN key head 16, GDN head 폭 128, `HC = 4`. shape.hpp가 `value() == heads * 256`을 static_assert로 묶는다.
+- `moe_fused.cu`·`moe_fused_iq.cu`는 Q2_0/i-quant 팩의 blob layout(2560/1280/640)을 하드코딩한다. 이 팩은 Q8_0이라 그 경로를 타지
+  않고, upstream도 동일하게 하드코딩한다 — 지원 경계의 위치가 두 트리에서 같다.
+
+### 검증 상태
+
+- 빌드: `D:\study\ai\adamant\bin\basalt.a3b.exe` md5 `8ae8c3411f72d173834fd079582f8ef8` (`fc86b71a`). **실행하지 않았다.**
+- CPU 라벨 스위트 73/73 (`ctest -L cpu`).
+- 2560 경로 수치 불변 확인: `D:\study\ai\adamant-exp\ab-prefill.bat` (greedy A/B, `basalt.exe` vs `basalt.a3b.exe`, IQ3_XXS 팩).
+  서빙을 내린 뒤 실행. dry-run은 precondition 통과 확인.
