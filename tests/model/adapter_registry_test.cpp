@@ -43,7 +43,8 @@ int main() {
                                u32("qwen4exp.attention.head_count_kv", (uint32_t) def.n_head_kv)};
     write(dir / "full.gguf", q, {});
     const GgufFile g((dir / "full.gguf").string());
-    check(model::check_architecture(g).empty(), "qwen4exp with its keys validates");
+    const std::string why = model::check_architecture(g);
+    check(why.empty(), ("qwen4exp with its keys validates" + (why.empty() ? std::string() : ": " + why)).c_str());
     std::string err;
     const model::ModelAdapter* a = model::adapter_for(g, err);
     check(a != nullptr && std::string(a->arch()) == "qwen4exp", "adapter_for picks qwen4exp");
