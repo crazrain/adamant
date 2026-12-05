@@ -61,7 +61,7 @@ void QfnRuntime::enc_command(const std::string& cmd) {
     const auto t_dec = Clock::now();
     // the work that touches the cache starts from a quiet cache and device
     std::string e;
-    if (ba_job) { ba_thr.join(); ba_job = false; }
+    ba_join();
     if (!ver.wait_commit(e)) { reply_err(e); return; }
     apply_pending(true);
     if (!xq_drain()) { reply_err("an adaptive swap failed"); return; }
