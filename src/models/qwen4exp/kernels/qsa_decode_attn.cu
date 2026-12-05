@@ -17,11 +17,17 @@
 namespace basalt::kernels {
 using models::qwen4exp::kFlash;
 using models::qwen4exp::kMoe;
+using models::qwen4exp::kShapeCount;
+using models::qwen4exp::shape_index;
+
+static_assert(kShapeCount == 3, "each shape runs a copy of this file's code below (its own or one of the same width) and has a case in each entry point");
+
+static_assert(kA3b.heads == kMoe.heads, "the copy kA3bShape dispatches to has its query heads");
 
 // the copy whose compile-time constants match the active shape: query heads per KV head
 inline bool q4_wide() { return models::qwen4exp::active_shape().heads != 24; }
 
-// the code once for each shape: Flash-Next's copy is the code it always had, the 2048-wide shape's has its own widths
+// the code once for each shape: Flash-Next's copy is the code it always had, the 2048-wide shapes' have their own widths
 // the entry points, declared before the body so the body can reach its own copy
 namespace q4_flash {
 uint64_t qsa_decode_attn_scratch_floats(int64_t cap, const QsaShapes& s);
