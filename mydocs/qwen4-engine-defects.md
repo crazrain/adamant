@@ -104,12 +104,13 @@ Adamant's `qwen4exp` is ~40 upstream commits behind (all 2026-12-01..12-05). Thr
   and it runs on every request that swaps experts (`adaptive swaps: N into the VRAM tier`).
 - `qwen4exp: route_prior's logits are read after its grid dependency wait` (upstream `be8ad0a2`). The
   logits pointer was `const __restrict__`, so nvcc could hoist its 16 loads above `griddepcontrol.wait`.
-- `qwen4exp, core: fix 2D strided KV state copy for elastic grouped QsaKvGroup in prompt-split`
-  (upstream `ecbc548c`), with its test. The k8v5 KV format is not carried on this target, so the
-  picked test's K8V5 case, its array branch and its setter are left out.
 
 Not carried, and why:
 
+- `ecbc548c qwen4exp, core: fix 2D strided KV state copy for elastic grouped QsaKvGroup in prompt-split`
+  — picked once, reverted (`4b2d8dcd`): it reads `QsaState::page_mul` and `QsaState::kv_group`, and the
+  elastic grouped `QsaKvGroup` layout does not exist on this target. The files it touches are all
+  present, which is why the pick looked clean; the fields are not. It needs `QsaKvGroup` first.
 - `9c51e137 verify: give a GDN row the same bits in solo and batch windows` — the fix's subject
   (`mid_chain.cu`) does not exist here. The shared layout decision it adds (`dense_tc_layout`) is the
   relevant part: `src/models/qwen4exp/kernels/dense_tc.cu:1071` picks a layout from `sm_count()`, and
@@ -119,6 +120,9 @@ Not carried, and why:
   have; they need a hand port.
 - `3536659f` (fp4_fused scratch bloat, chunk_plan tail) — partly applicable; `prefill/chunk_plan.hpp`
   and `prefill/expert_fp4.cpp` are absent here.
+
+The Windows box runs an older HEAD than the macOS clone and carries its own uncommitted local edits, so
+a fix has to be checked for the **symbols** it needs on both, not just for the files it touches.
 
 ## Related fixes already made
 
