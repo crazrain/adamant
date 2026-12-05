@@ -60,8 +60,8 @@ void gdn_recurrence(float* state, const float* h, const float* gate, const float
                     const float* gamma, float eps, void* work, float* y, uint16_t* y16, int64_t T, void* stream);
 
 // ---- MoE
-/// softmax over 512, top-10 (ties to the lower id), weights renormalised over the ten (the native router).
-void route(const float* logits, int32_t* ids, float* weights, int64_t T, int64_t n_expert, void* stream);
+/// softmax over the n_expert, top-k (ties to the lower id), weights renormalised over the k (the native router).
+void route(const float* logits, int32_t* ids, float* weights, int64_t T, int64_t n_expert, int64_t k, void* stream);
 /// hist[e] += the number of the `n` routed ids equal to e (ids outside [0, n_expert) are skipped).
 void route_count(const int32_t* ids, int64_t n, uint32_t* hist, int n_expert, void* stream);
 /// Expert blob (the engine pack layout, Q2_0) -> BF16 matrices: gate/up interleaved [1280, 2560], down [2560, 640].
@@ -78,9 +78,9 @@ void copy_i32(int32_t* dst, const int32_t* src, int64_t n, void* stream);
 void copy_f32_wide(float* dst, const float* src, int64_t n, void* stream);
 /// Gather rows: dst16[i, :] = x16[src[i], :] (n rows of `width` BF16).
 void gather_rows16(const uint16_t* x16, const int32_t* src, uint16_t* dst16, int64_t n, int64_t width, void* stream);
-/// bo[t, :] = shared[t, :] * sigmoid(sg[t]) + sum_k w[t, k] * D[slot[t, k], :]
+/// bo[t, :] = shared[t, :] * sigmoid(sg[t]) + sum_j w[t, j] * D[slot[t, j], :] over the k picks
 void moe_combine(const float* D, const int32_t* slot, const float* w, const float* shared, const float* sg, float* bo,
-                 int64_t T, void* stream);
+                 int64_t T, int64_t k, void* stream);
 
 // ---- QSA helpers
 /// In place: x[r, :] = x[r, :] * rsqrt(mean x^2 + eps) * w  over rows of `cols` (row stride `ld`).
