@@ -13,9 +13,9 @@
 #include <cstdlib>
 #include "basalt/log.hpp"
 
-namespace basalt::prefill {
 #include "basalt/models/qwen4exp/shape.hpp"
 
+namespace basalt::prefill {
 using models::qwen4exp::kFlash;
 using models::qwen4exp::kMoe;
 using models::qwen4exp::kMoeShape;
