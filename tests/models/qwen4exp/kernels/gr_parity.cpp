@@ -736,16 +736,11 @@ int main(int argc, char** argv) {
     // the engine's dispatcher has to answer for the shape the pack selected, not only for the copy this file compiles
     {
         const auto& S = basalt::models::qwen4exp::active_shape();
-        const bool sup = basalt::kernels::fused_gr_supported(S.embd, 4, S.lr);
-        // which widths the active shape's copy of the read accepts: the answer names the constants it was compiled with
-        std::printf("\n  dispatcher: shape %d (%d/4/%d) supported %s; widths 2048/4/{256 %s, 320 %s, 512 %s, 128 %s}, 2560/4/320 %s\n",
-                    basalt::models::qwen4exp::shape_index(), S.embd, S.lr, sup ? "yes" : "NO",
-                    basalt::kernels::fused_gr_supported(2048, 4, 256) ? "y" : "n",
-                    basalt::kernels::fused_gr_supported(2048, 4, 320) ? "y" : "n",
-                    basalt::kernels::fused_gr_supported(2048, 4, 512) ? "y" : "n",
-                    basalt::kernels::fused_gr_supported(2048, 4, 128) ? "y" : "n",
-                    basalt::kernels::fused_gr_supported(2560, 4, 320) ? "y" : "n");
-        if (!sup) ++bad;
+        if (!basalt::kernels::fused_gr_supported(S.embd, 4, S.lr)) {
+            std::printf("\n  dispatcher: shape %d (%d/4/%d) is not supported\n",
+                        basalt::models::qwen4exp::shape_index(), S.embd, S.lr);
+            ++bad;
+        }
     }
 
     std::printf("\ngr_read/gr_write: %d failures\n", bad);
