@@ -29,9 +29,11 @@ inline void select_shape(const core::ModelGeometry& g) {
     if (const int i = shape_of(g); i >= 0) active_shape_index_ref() = i;
 }
 
-/// The geometry a pack's metadata states. The layer count, the expert count and the top-k are the pack's own; the widths
+/// The geometry a pack's metadata states.  The layer count, the expert count and the top-k are the pack's own; the widths
 /// that make a shape (hidden size, attention heads, GDN value heads, indexer width, expert width, hyper-connection rank)
-/// must be one of the built shapes together. A key the pack leaves out keeps the built default.
+/// must be one of the built shapes together; every other width is a kernel contract, so a pack whose metadata names
+/// another one is refused here with the key and the width the kernels are built for, instead of running a kernel on a
+/// shape it does not take.  A key the pack leaves out keeps the model's width (older packs name fewer keys).
 template <class Meta>   // a GgufFile, or anything with `const MetaValue* get(const char*) const`
 inline std::string geometry_from_meta(const Meta& g, core::ModelGeometry& out) {
     const core::ModelGeometry built;   // what the kernels are built for
@@ -119,7 +121,8 @@ inline std::string geometry_from_meta(const Meta& g, core::ModelGeometry& out) {
     if (const MetaValue* v = g.get("qwen4exp.embedding_length_per_layer_input")) out.ple_dim = (int64_t) v->u;
     if (const MetaValue* v = g.get("qwen4exp.ple.eos_token_id")) out.ple_eos = (int64_t) v->u;
     if (const MetaValue* v = g.get("qwen4exp.ple.layers"); v && !v->items.empty()) {
-        // the per-layer embeddings feed layer 1; a token's sixteen table rows make one hidden-wide vector
+        // the per-layer embeddings feed layer 1 (the prompt path and the verify window join them there); a token's sixteen
+        // table rows make one hidden-wide vector (the value projection is square), and the block is built for 2560 and 2048
         const bool width_ok = out.ple_dim * kernels::PLE_N_HEADS == out.n_embd && out.ple_dim % 32 == 0 &&
                               out.ple_dim <= kernels::PLE_HEAD_DIM && (out.n_embd == 2560 || out.n_embd == 2048);
         if (out.ple_layer != 1 || !width_ok)
@@ -135,7 +138,7 @@ inline std::string geometry_from_meta(const Meta& g, core::ModelGeometry& out) {
         if ((int64_t) v->u != out.n_ff)
             refused += std::string(refused.empty() ? "" : "; ") + "qwen4exp.expert_shared_feed_forward_length = " +
                        std::to_string(v->u) + ", it must equal the routed experts' width " + std::to_string(out.n_ff);
-    // the engine's per-token expert buffers hold up to 10 picks
+    // the engine's per-token expert buffers (the peers' entries, the hit scratch) hold up to 10 picks, Flash-Next's top-k
     if (!out.dense() && (out.n_expert_used < 1 || out.n_expert_used > 10 || out.n_expert_used > out.n_expert))
         refused += std::string(refused.empty() ? "" : "; ") + "qwen4exp.expert_used_count = " + std::to_string(out.n_expert_used) +
                    ", the engine picks 1 to 10 of the layer's " + std::to_string(out.n_expert) + " experts";
