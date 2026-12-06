@@ -27,6 +27,7 @@ class Dialect:
     in_engine_vision = False                # the image encoder always lives in the engine (only --vision dynamic)
     strict_literals = False                 # message text never keeps a control tag (an encoder that reads it all as data)
     effort_turn = ""                        # a trailing turn that states the reasoning effort ("{}" for its text)
+    default_effort = ""                     # passed when a request sets none; empty leaves the template's own fallback
 
     def template_kwargs(self, kwargs: dict) -> dict:
         """The frontend's template kwargs as this model's template names them: `preserve_reasoning` (keep earlier

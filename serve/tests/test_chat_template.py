@@ -4,12 +4,12 @@ from pathlib import Path
 
 from serve.engine.mock import MockEngine
 from serve.frontend import ChatTemplate
-from serve.models.qwen4exp import Qwen4Exp
+from serve.models.qwen4 import Qwen4
 from serve.service import Service
 from serve.util.text import ByteTokenizer
 
 ROOT = Path(__file__).resolve().parents[2]
-PACK = ROOT / "models" / "Qwen4-35B-A3B-UD-Q8_K_XL.basalt"
+PACK = ROOT / "models" / "Qwen4-35B-A3B-KO-Gate-Q8_0.basalt"
 
 # The pack's own fallback is high. The server states xhigh when the request sets none.
 QWEN4 = """
@@ -54,7 +54,7 @@ class GenerationBlock(unittest.TestCase):
 class Qwen4DefaultEffort(unittest.TestCase):
     def setUp(self):
         tok = ByteTokenizer()
-        self.svc = Service(MockEngine(tok, "ok"), tok, ChatTemplate(QWEN4), dialect=Qwen4Exp())
+        self.svc = Service(MockEngine(tok, "ok"), tok, ChatTemplate(QWEN4), dialect=Qwen4())
 
     def test_an_unset_effort_is_xhigh(self):
         text = self.svc.render_prompt([{"role": "user", "content": "Hi"}], None, {})
@@ -76,13 +76,13 @@ class Qwen4DefaultEffort(unittest.TestCase):
 class PackTemplate(unittest.TestCase):
     def test_the_pack_template_compiles_and_defaults_to_xhigh(self):
         if not PACK.is_file():
-            self.skipTest("Qwen4 pack is not on disk")
+            self.skipTest("the Qwen4 pack is not on disk")
         import sys
         sys.path.insert(0, str(ROOT))
         from tools.model_file import ModelFile
         source = ModelFile(PACK).read("tokenizer/chat_template.jinja").decode("utf-8")
         tok = ByteTokenizer()
-        svc = Service(MockEngine(tok, "ok"), tok, ChatTemplate(source), dialect=Qwen4Exp())
+        svc = Service(MockEngine(tok, "ok"), tok, ChatTemplate(source), dialect=Qwen4())
         text = svc.render_prompt([{"role": "user", "content": "Hello"}], None, {})
         self.assertTrue(text.startswith("<|im_start|>system\nReasoning effort is set to xhigh."), text[:120])
         self.assertIn("<|im_start|>user\nHello<|im_end|>\n", text)
