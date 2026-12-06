@@ -38,6 +38,13 @@ diverge at the same tokens (3 / 0 / 1), and the replies are again whole differen
 all coherent and on topic, so this is not degeneration: the decode is a stable distribution, not a fixed
 point.
 
+With the full cublasLt chain carried (`02dda5a0` base, `e83730fd` flag, `ed511041` #132, `789d6fac`
+warn-once, and the `device_` member from `fa49a906`), the battery is clean — 9 runs of 300 tokens, no
+repetition — and the divergence sits at token 0 (conv), 2 and 1 (struct), 0 (prose): the first token
+already differs, so the verify window's width is not the source. On this machine the pinned algorithm
+is rejected at some widths for the 2560 x 6144 shape (the engine names it, once) and `cublasGemmEx`
+runs every width; `prefill_width_test` passes, so the fallback's bits are width-invariant here.
+
 An atomic-accumulation explanation does not hold: the atomics in the `qwen4exp` kernels are counters and
 flags (work-stealing queues, page-table claims, an error accumulator), not sums of the output.
 
@@ -113,7 +120,7 @@ compared until it is stable), then the fp16 KV fault.
 
 ## Carried from upstream
 
-Adamant's `qwen4exp` is ~40 upstream commits behind (all 2026-12-01..12-05). Three carried:
+Adamant's `qwen4exp` is ~40 upstream commits behind (all 2026-12-01..12-05). Carried:
 
 - `qwen4exp: the adaptive copies' worker joined before the round is read again` (upstream `1c15c2ce`).
   A batch round handed the adaptive tier's RAM copies to a `JobRunner` worker and went on; `xq_advance`
@@ -122,6 +129,12 @@ Adamant's `qwen4exp` is ~40 upstream commits behind (all 2026-12-01..12-05). Thr
   and it runs on every request that swaps experts (`adaptive swaps: N into the VRAM tier`).
 - `qwen4exp: route_prior's logits are read after its grid dependency wait` (upstream `be8ad0a2`). The
   logits pointer was `const __restrict__`, so nvcc could hoist its 16 loads above `griddepcontrol.wait`.
+- The cublasLt chain, in order: `02dda5a0` (the base: the `lt_` / `ws_bytes_` / `device_` members, the
+  includes, the main card's heuristic per product shape), `e83730fd` (`--diag-main-card-bits`; its
+  `qfn_run.cpp` SM-count hunk is not carried — the split/peer planning code diverged), `ed511041`
+  (#132: one pinned algorithm per dense prompt product shape), `789d6fac` (warn once when a runtime
+  width rejects the pinned algorithm). `device_` and its init assignments come from `fa49a906`, whose
+  multi-GPU guards are not carried.
 
 Not carried, and why:
 
@@ -139,8 +152,9 @@ Not carried, and why:
 - `3536659f` (fp4_fused scratch bloat, chunk_plan tail) — partly applicable; `prefill/chunk_plan.hpp`
   and `prefill/expert_fp4.cpp` are absent here.
 
-The Windows box runs an older HEAD than the macOS clone and carries its own uncommitted local edits, so
-a fix has to be checked for the **symbols** it needs on both, not just for the files it touches.
+The Windows box runs an older HEAD than the macOS clone and carries its own local edits, so a fix has
+to be checked for the **symbols** it needs on both, not just for the files it touches. Those edits are
+now committed there as 14 logical commits (2026-12-06), so the porting state is auditable on both.
 
 ## Related fixes already made
 
