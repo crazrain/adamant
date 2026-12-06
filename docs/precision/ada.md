@@ -101,3 +101,5 @@ The gate is not complete. Kernel parity and memory, race, initialization and
 synchronization checks pass on sm_89; end-to-end quality results and performance
 claims have not been established. The development measurements taken so far, with
 their power limit and configuration, are in the [README](../../README.md#measured-on-ada).
+
+A decode window's CPU expert misses use the layout's hidden size, so a 2048-wide native pack stays on its own rows; Flash-Next's 2560-wide rows are unchanged.
