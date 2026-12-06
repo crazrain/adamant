@@ -80,7 +80,10 @@ class PackTemplate(unittest.TestCase):
         import sys
         sys.path.insert(0, str(ROOT))
         from tools.model_file import ModelFile
-        source = ModelFile(PACK).read("tokenizer/chat_template.jinja").decode("utf-8")
+        pack = ModelFile(PACK)
+        if "tokenizer/chat_template.jinja" not in pack.sections:
+            self.skipTest("this pack carries no template: its encoder renders the prompt")
+        source = pack.read("tokenizer/chat_template.jinja").decode("utf-8")
         tok = ByteTokenizer()
         svc = Service(MockEngine(tok, "ok"), tok, ChatTemplate(source), dialect=Qwen4())
         text = svc.render_prompt([{"role": "user", "content": "Hello"}], None, {})
