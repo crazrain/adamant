@@ -28,10 +28,16 @@
 namespace basalt::kernels {
 namespace {
 
-constexpr int N = 2560;              // n_embd
+// the widths: Flash-Next's, or another shape's where a translation unit defines them before including this
+// file (hc_fused_a3b.cu); the router part stays Flash-Next's (512 experts, top-10) and runs for that shape only
+#ifndef HC_FUSED_N
+#define HC_FUSED_N 2560
+#define HC_FUSED_LR 320
+#endif
+constexpr int N = HC_FUSED_N;        // n_embd
 constexpr int HC = 4;                // streams
-constexpr int D = N * HC;            // 10240
-constexpr int LR = 320;              // hc_lr
+constexpr int D = N * HC;            // 10240 at Flash-Next's width
+constexpr int LR = HC_FUSED_LR;      // hc_lr
 constexpr int NE = 512;              // experts
 constexpr int KT = 10;               // routed per token
 constexpr int MAXT = 8;
@@ -536,7 +542,7 @@ __device__ __forceinline__ UpSlice up_slice(int u, int nu) {
     const int c0 = u * N / nu, c1 = (u + 1) * N / nu;
     return {c0, c1 - c0};
 }
-constexpr int SU8 = 16;   // f16 per up row's scales (LR / G8 padded: a row's scales are a 16-byte aligned run)
+constexpr int SU8 = (LR / G8 + 7) & ~7;   // f16 per up row's scales (LR / G8 padded, as hc8_make pads: a 16-byte aligned run)
 constexpr int UPG = 4;
 constexpr int UPGB8 = UPG * LR + 16;   // 8-bit rows in groups of UPG, 16 bytes after each group
 constexpr int LOS = LR + 8;   // the eight tokens' rows of one k-step on distinct banks per half-warp
@@ -1110,9 +1116,11 @@ unsigned long long* g_dbg = nullptr;
 int g_slot = 0;
 }  // namespace
 
+#ifndef HC_FUSED_READ
 bool hc_fused_q8_rows_ok() { return true; }
 
 unsigned hc_fused_pub_arrivals() { return NRT; }
+#endif
 
 namespace {
 
@@ -1165,6 +1173,7 @@ const DevInfo& dev_info() {
     return d;
 }
 
+#ifndef HC_FUSED_READ
 // 8-bit copies: q = round(w / s) in [-127, 127], s = f16(absmax / 127) per G8 consecutive values of a row; a row's
 // `gpr` scales start every `srow` f16 (a multiple of 8: 16-byte aligned runs).  `err` (optional): the sums of w^2
 // and of the error^2.
@@ -1269,8 +1278,9 @@ __global__ void hc8_dequant_bf16_kernel(const int8_t* q, const uint16_t* s, int 
     }
     *reinterpret_cast<uint4*>(out + i) = *reinterpret_cast<const uint4*>(o);
 }
-
+#endif
 }  // namespace
+#ifndef HC_FUSED_READ
 
 bool hc8_enabled() { return true; }
 
@@ -1362,13 +1372,38 @@ size_t hc8_bytes() {
     std::lock_guard<std::mutex> lk(g_hc8_mu);
     return g_hc8_bytes;
 }
+#endif
 
-bool hc_fused_supported() { return dev_info().ok; }
-void hc_fused_init() { (void) dev_info(); }
+#ifdef HC_FUSED_VARIANT
+bool hc_fused_supported_a3b() { return dev_info().ok; }
+#else
+bool hc_fused_supported_a3b();
+// both widths' builds set up together: the first read may run inside a graph capture
+bool hc_fused_supported() { return dev_info().ok && hc_fused_supported_a3b(); }
+void hc_fused_init() { (void) hc_fused_supported(); }
 
 void hc_fused_set_debug(unsigned long long* dbg) { g_dbg = dbg; }
+#endif
 
-void hc_fused_read(const HcFusedArgs& a, void* stream) {
+#ifndef HC_FUSED_READ
+#define HC_FUSED_READ hc_fused_read
+void hc_fused_read_a3b(const HcFusedArgs& a, void* stream);
+#define HC_FUSED_DISPATCH 1
+#endif
+void HC_FUSED_READ(const HcFusedArgs& a, void* stream) {
+#ifdef HC_FUSED_DISPATCH
+    if (a.n_embd == 2048) return hc_fused_read_a3b(a, stream);   // the 2048-wide shape's own build of this read
+#endif
+#ifdef HC_FUSED_VARIANT
+    if (a.w_router != nullptr) {
+        basalt::log::error("basalt", "hc_fused_read: the router part is built at Flash-Next's width only");
+        std::exit(1);
+    }
+#endif
+    if (a.n_embd != N) {
+        basalt::log::error("basalt", "hc_fused_read: built for width %d, called at %d", N, a.n_embd);
+        std::exit(1);
+    }
     const DevInfo& d = dev_info();
     if (!d.ok || a.T < 1 || a.T > MAXT || !a.R || !a.R_out || !a.w_norm || !a.w_down || !a.w_up || !a.lo || !a.rs ||
         !a.mixed || !a.xn || (a.w_inject && !a.inject_out) || (a.apply && (!a.bo_prev || !a.inj_prev)) ||
@@ -1424,6 +1459,7 @@ void hc_fused_read(const HcFusedArgs& a, void* stream) {
     }
 }
 
+#ifdef HC_FUSED_DISPATCH
 namespace {
 __global__ void hold_sms_kernel(volatile int* go, int* started) {
     extern __shared__ char hold_smem[];
@@ -1440,4 +1476,6 @@ void hc_test_hold_sms(int k, int* go, int* started, void* stream) {
     cudaFuncSetAttribute(hold_sms_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes);
     hold_sms_kernel<<<k, 32, bytes, (cudaStream_t) stream>>>(go, started);
 }
+#endif
+
 }  // namespace basalt::kernels

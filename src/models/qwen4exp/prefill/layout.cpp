@@ -117,7 +117,7 @@ const MmqPlan& mmq_plan() {
         for (int64_t l = 0; on && l < layers; ++l) {
             const int gt = lay.native ? lay.fmt[(size_t) l].gu_type : 42, dt = lay.native ? lay.fmt[(size_t) l].d_type : 42;
             const int ut = lay.native ? lay.fmt[(size_t) l].up_type : 42;
-            // a tile on every GPU for these shapes (gate+up: 1280 rows, or 640 each when their types differ; down: N
+            // a tile on every GPU for these shapes (gate+up: 2 * FF rows, or FF each when their types differ; down: N
             // rows), else the FP16 path
             if (!mmq::fits(gt, ut == gt ? FF * 2 : FF) || !mmq::fits(ut, FF) || !mmq::fits(dt, N)) {
                 // Q6_K experts never take the FP16 path: a build without their MMQ instance refuses the pack
@@ -265,7 +265,7 @@ bool Prefill::carve(size_t T, void* alloc) {
         m.used_of[i] = i;
     }
     m.ple_emb = o.take<float>(T * N, ok);
-    m.ple_norm = o.take<float>((size_t) basalt::kernels::NG_HC_DIM, ok);
+    m.ple_norm = o.take<float>((size_t) basalt::kernels::ple_hc_dim(), ok);
     take_stage(o, ss, s, m.stage, ok);
     m.T = (int64_t) T;
     return ok;
@@ -311,6 +311,7 @@ namespace { constexpr uint64_t kSizingSlack = 8u << 20; }   // alignment slack o
 uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::SessionState& ss, int64_t chunk) {
     sync_dims(g);
     // the same allocation sequence as `init`, counted
+    sync_dims(g);
     const size_t T = (size_t) chunk;
     bool ok = true;
     Alloc o;
@@ -340,7 +341,7 @@ uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::Session
     }
     for (int i = 0; i < ring_slots(T); ++i) o.take<uint8_t>((size_t) MAXBLOB(), ok);
     f(T * N);
-    f((size_t) basalt::kernels::NG_HC_DIM);
+    f((size_t) basalt::kernels::ple_hc_dim());
     basalt::kernels::KvHostPools stage;
     take_stage(o, ss, s, stage, ok);
     return o.used + kSizingSlack;
@@ -348,6 +349,7 @@ uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::Session
 
 bool Prefill::layout_fits(const core::ModelGeometry& g, core::SessionState& ss, int64_t chunk, bool with_source,
                           uint64_t* used, uint64_t* capacity) {
+    sync_dims(g);
     Prefill p;
     Impl& m = *p.impl_;
     sync_dims(g);

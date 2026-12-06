@@ -8,6 +8,7 @@
 #include "basalt/core/on_device.hpp"
 #include "basalt/platform/compiler.hpp"
 #include "basalt/kernels/iq_kernels.hpp"
+#include "basalt/models/qwen4exp/shape.hpp"
 #include "basalt/kernels/cpu/expert_layout.hpp"
 #include "basalt/models/qwen4exp/geometry.hpp"
 #include "basalt/kernels/cpu/pool.hpp"
@@ -138,11 +139,19 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         err = "verify: " + why + " (the verify window reproduces the default native decode path)";
         return false;
     }
-    const bool flash = basalt::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr) && ss.k == 10;
-    const bool a3b = g.n_embd == 2048 && g.hc == 4 && g.hc_lr == 256 && g.n_expert == 256 && ss.k == 8;
-    if ((!flash && !a3b) || g.ssm_state_size != 128 ||
-        g.ssm_d_conv != 4) {
-        err = "verify: geometry differs from the artifact's";
+    std::string geom;   // the term that fails, with its value: the message has to say what to change
+    if (!basalt::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr))
+        geom = "the fused read is not built for n_embd " + std::to_string(g.n_embd) + " hc " + std::to_string(g.hc) +
+               " lr " + std::to_string(g.hc_lr) + ", the active shape is " +
+               std::to_string(basalt::models::qwen4exp::shape_index()) + " (" +
+               std::to_string(basalt::models::qwen4exp::active_shape().embd) + "/" +
+               std::to_string(basalt::models::qwen4exp::active_shape().lr) + ")";
+    else if (ss.k != g.n_expert_used)
+        geom = "the window picks " + std::to_string(ss.k) + " experts, the pack " + std::to_string(g.n_expert_used);
+    else if (g.ssm_state_size != 128) geom = "ssm_state_size " + std::to_string(g.ssm_state_size);
+    else if (g.ssm_d_conv != 4) geom = "ssm_d_conv " + std::to_string(g.ssm_d_conv);
+    if (!geom.empty()) {
+        err = "verify: geometry differs from the artifact's (" + geom + ")";
         return false;
     }
     if (le_ < 0) le_ = g.n_layers;

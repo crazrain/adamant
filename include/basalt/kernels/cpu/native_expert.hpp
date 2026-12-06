@@ -19,6 +19,8 @@ inline constexpr size_t kNativeActBytes = 6144;
 inline constexpr int kNativeMaxFF = 2304;
 /// Bytes of the largest quantized down activation (2304 values as Q8_K: 9 x 292, or Q8_0 72 x 34).
 inline constexpr size_t kNativeHBytes = 3072;
+/// `NativeFmt::gu_act` / `d_act` of a layer whose activation is the floats themselves (ggml F32).
+inline constexpr int kNativeActF32 = 0;
 
 /// One layer's native expert geometry.  Gate and up usually share a type; a layer whose up rows have their own type
 /// (Unsloth's UD-IQ1_S mixes IQ2_S gate with IQ2_XXS up on one layer) keeps it in `up_type` / `up_row`.
