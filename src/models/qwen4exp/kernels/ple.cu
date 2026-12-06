@@ -75,8 +75,8 @@ bool ple_block_available() {
 uint64_t ple_block_scratch_bytes() {
     // five hc_dim floats + n_embd + hc, then the Q8 activation image, each 16-byte aligned because `d_scratch` is
     // cast to `float*` and `d_act` to `uint8_t*` at those offsets.
-    const size_t f = (size_t) (5 * NG_HC_DIM + NG_N_EMBD + NG_HC) * sizeof(float);
-    const size_t q = (size_t) (NG_N_EMBD / 32) * 34;
+    const size_t f = (size_t) (5 * ple_hc_dim() + ple_n_embd() + NG_HC) * sizeof(float);
+    const size_t q = (size_t) (ple_n_embd() / 32) * 34;
     return ((f + 15) & ~(size_t) 15) + ((q + 15) & ~(size_t) 15) + 256;
 }
 
