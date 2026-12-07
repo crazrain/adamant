@@ -1,1 +1,0 @@
-{"model":"Qwen3.8-Flash-Next","messages":[{"role":"user","content":"Write exactly 8000 lines. Every line contains only the single lowercase letter x and nothing else. Begin with the first line immediately, no preamble, no numbering."}],"max_tokens":8192,"temperature":0.7,"top_p":0.95}
