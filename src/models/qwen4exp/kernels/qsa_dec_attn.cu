@@ -24,6 +24,7 @@ using ushort = unsigned short;
 namespace basalt::kernels {
 using models::qwen4exp::kFlash;
 using models::qwen4exp::kMoe;
+using models::qwen4exp::kA3b;
 using models::qwen4exp::kShapeCount;
 using models::qwen4exp::shape_index;
 
