@@ -1,7 +1,11 @@
 // The loader: file ranges land byte for byte in host memory and (with a device present) in device memory, on any
 // alignment and size, with every conversion, from a path or a descriptor, with items coalesced, counted exactly once,
-// copies of bytes the plan itself places run after its reads, and a failure or a cancel reported.  The host cases need no GPU.
+// copies of bytes the plan itself places run after its reads, its steps between the two, the reads that land on a card
+// before those that land in RAM (the start's bar says which), and a failure or a cancel reported.  The host cases need no GPU.
 #include "basalt/core/loader.hpp"
+
+#include "basalt/core/load_progress.hpp"
+#include "basalt/core/ram_table.hpp"
 
 #include "basalt/kernels/f16_bits.hpp"
 #include "basalt/platform/file.hpp"
@@ -9,9 +13,12 @@
 
 #include <cuda_runtime.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <random>
 #include <string>
 #include <vector>
@@ -35,10 +42,16 @@ struct TestFile {
         std::mt19937_64 rng(7);
         for (uint8_t& b : bytes) b = (uint8_t) rng();
         std::FILE* f = basalt::platform::open_file_utf8(path, "wb");
-        std::fwrite(bytes.data(), 1, bytes.size(), f);
-        std::fclose(f);
+        check(f != nullptr, "open test file");
+        if (f != nullptr) {
+            check(std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size(), "write test file");
+            std::fclose(f);
+        }
     }
-    ~TestFile() { std::filesystem::remove(path); }
+    ~TestFile() {
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
 };
 
 bool has_device() {
@@ -58,7 +71,7 @@ void host_ranges(const TestFile& f, int threads) {
     LoadPlan plan;
     const int file = plan.file(f.path);
     std::vector<std::vector<uint8_t>> out;
-    for (const R& r : ranges) out.emplace_back(r.len + 8, 0xEE);
+    for (const R& r : ranges) out.emplace_back(r.len + 8, (uint8_t) 0xEE);
     for (size_t i = 0; i < out.size(); ++i) {
         LoadItem it;
         it.file = file;
@@ -102,6 +115,103 @@ void coalescing(const TestFile& f) {
     std::string err;
     check(loader.run(plan, err), "coalesced run");
     check(std::memcmp(dst.data(), f.bytes.data() + 4096, 8000) == 0, "coalesced bytes");
+}
+
+// The bar's share per destination comes from the plan: what each item counts, summed where it lands, the main card
+// first, the other cards by ordinal, then RAM; a card the plan writes is listed though it counts nothing.  No device
+// is touched: the plan is only described.
+void shares_by_target() {
+    LoadPlan plan;
+    const int file = plan.file("unused.bin");
+    std::vector<uint8_t> host(1 << 16);
+    alignas(16) static uint8_t fake_dev[4][256];   // destinations the plan names, never written
+    const auto add = [&](void* dev, int device, uint8_t* h, uint64_t off, uint64_t bytes, uint64_t count, Conv conv) {
+        LoadItem it;
+        it.file = file;
+        it.off = off;
+        it.bytes = bytes;
+        it.dev = dev;
+        it.device = device;
+        it.host = h;
+        it.conv = conv;
+        it.count = count;
+        plan.add(it);
+    };
+    add(nullptr, 0, host.data(), 0, 1000, LoadItem::kOut, Conv::Copy);           // RAM first in the plan
+    add(fake_dev[0], 2, nullptr, 4096, 200, LoadItem::kOut, Conv::Copy);         // a second card
+    add(fake_dev[1], 1, nullptr, 8192, 400, LoadItem::kOut, Conv::Bf16High);     // the main card: 200 bytes land
+    add(fake_dev[2], 3, nullptr, 9000, 64, 0, Conv::Copy);                       // a card that counts nothing
+    add(nullptr, 0, host.data() + 2000, 20000, 500, 0, Conv::Copy);              // a RAM image counted elsewhere
+    add(fake_dev[3], 1, nullptr, 30000, 100, LoadItem::kOut, Conv::Copy);
+    const auto got = plan.counted_by_target(1);
+    const std::vector<std::pair<std::string, uint64_t>> want = {{"cuda1", 300}, {"cuda2", 200}, {"cuda3", 0}, {"ram", 1000}};
+    check(got == want, "shares: per destination, the main card first, then by ordinal, then ram");
+    uint64_t sum = 0;
+    for (const auto& [t, b] : got) sum += b;
+    check(sum == plan.counted(), "shares: they sum to the plan's count");
+    LoadPlan cards_only;
+    LoadItem it;
+    it.file = cards_only.file("unused.bin");
+    it.bytes = 10;
+    it.dev = fake_dev[0];
+    cards_only.add(it);
+    check(cards_only.counted_by_target(0) == std::vector<std::pair<std::string, uint64_t>>{{"cuda0", 10}},
+          "shares: no ram share when the plan writes no host memory");
+
+    // an item that names its part counts there, not in its destination's share; parts and ram are listed as queued,
+    // after the cards, and a named item does not join its unnamed neighbour
+    static const char* const kPart = "n-gram table";
+    LoadPlan named;
+    const int nf = named.file("unused.bin");
+    const auto host_item = [&](uint64_t off, uint64_t bytes, uint8_t* at, const char* part) {
+        LoadItem h;
+        h.file = nf;
+        h.off = off;
+        h.bytes = bytes;
+        h.host = at;
+        h.part = part;
+        named.add(h);
+    };
+    host_item(0, 4096, host.data(), kPart);
+    host_item(4096, 4096, host.data() + 4096, kPart);       // joins the item before it
+    host_item(8192, 1000, host.data() + 8192, nullptr);     // adjacent in file and memory, another part: its own item
+    LoadItem card;
+    card.file = nf;
+    card.off = 20000;
+    card.bytes = 300;
+    card.dev = fake_dev[0];
+    named.add(card);
+    check(named.items().size() == 3 && named.items()[0].bytes == 8192, "parts: only items of one part join");
+    const std::vector<std::pair<std::string, uint64_t>> parts = {{"cuda0", 300}, {"n-gram table", 8192}, {"ram", 1000}};
+    check(named.counted_by_target(0) == parts, "parts: a named part is a share of its own, after the cards, as queued");
+}
+
+// A table kept whole in RAM: its memory is taken at open and reads as zeros, its bytes come with the plan's run.
+void ram_table(const TestFile& f) {
+    const uint64_t off = 4096 * 3, bytes = ((uint64_t) 5 << 20) + 1234;
+    RamTable table;
+    LoadPlan plan;
+    std::string err;
+    check(table.open(f.path, off, bytes, RamTable::kNgramPart, plan, err), "ram table: open");
+    check(table.data() != nullptr && table.bytes() == bytes, "ram table: the memory is taken at open");
+    bool zeros = table.data() != nullptr;
+    for (uint64_t i = 0; zeros && i < bytes; i += 997) zeros = table.data()[i] == 0;
+    check(zeros, "ram table: reads as zeros before the pass");
+    check(plan.counted() == bytes && plan.counted_by_target(0) ==
+              std::vector<std::pair<std::string, uint64_t>>{{RamTable::kNgramPart, bytes}},
+          "ram table: its bytes are a part of the plan under its own name");
+    Loader loader;
+    check(loader.run(plan, err), "ram table: the plan's run");
+    check(table.data() != nullptr && std::memcmp(table.data(), f.bytes.data() + off, (size_t) bytes) == 0,
+          "ram table: the file's bytes after the pass");
+    check(table.held() || table.device() == nullptr, "ram table: no device address without the driver's hold");
+    table.close();
+    check(table.data() == nullptr && table.bytes() == 0 && !table.held(), "ram table: closed");
+    LoadPlan none;
+    check(table.open(f.path, off, 0, RamTable::kNgramPart, none, err) && table.data() == nullptr && none.empty(),
+          "ram table: no bytes, no memory and nothing queued");
+    check(!table.open(f.path, f.bytes.size() - 10, 11, RamTable::kNgramPart, none, err) && !err.empty(),
+          "ram table: a range past the end of the file is refused");
 }
 
 void conversions(const TestFile& f) {
@@ -152,6 +262,102 @@ void conversions(const TestFile& f) {
         }
         check(ok, "converted elements");
     }
+}
+
+// bf16 -> ggml's block formats over several of a conversion's pieces, to host and to device memory, against ggml's reference rules
+void bf16_blocks(Conv conv) {
+    const bool q8 = conv == Conv::Bf16ToQ8_0;
+    const char* tag = q8 ? "q8_0" : "q4_0";
+    const int bb = q8 ? 34 : 18;            // bytes a block of 32
+    const uint64_t n = (5ull << 20) + 96;   // elements, whole blocks; three 4 MiB pieces and a tail
+    const uint64_t off = 4098;
+    std::vector<uint16_t> vals(n);
+    std::mt19937 rng(11);
+    std::normal_distribution<float> g(0.f, 0.02f);
+    for (uint64_t i = 0; i < n; ++i) {
+        const float x = i % 4096 < 32 ? 0.f : g(rng);   // an all-zero block too
+        uint32_t u;
+        std::memcpy(&u, &x, 4);
+        vals[i] = (uint16_t) (u >> 16);
+    }
+    const std::string path = (std::filesystem::current_path() / (std::string("loader_") + tag + "_test.bin")).string();
+    {
+        std::vector<uint8_t> pad(off, 0x5a);
+        std::FILE* fp = basalt::platform::open_file_utf8(path, "wb");
+        check(fp != nullptr, "open block test file");
+        if (fp == nullptr) return;
+        check(std::fwrite(pad.data(), 1, pad.size(), fp) == pad.size() &&
+                  std::fwrite(vals.data(), 2, vals.size(), fp) == vals.size(),
+              "write block test file");
+        std::fclose(fp);
+    }
+    std::vector<uint8_t> want(n / 32 * (uint64_t) bb);
+    for (uint64_t b = 0; b < n / 32; ++b) {
+        float amax = 0.f, mx = 0.f, x[32];
+        for (int i = 0; i < 32; ++i) {
+            const uint32_t u = (uint32_t) vals[b * 32 + i] << 16;
+            std::memcpy(&x[i], &u, 4);
+            if (amax < std::fabs(x[i])) { amax = std::fabs(x[i]); mx = x[i]; }
+        }
+        uint8_t* o = &want[b * (uint64_t) bb];
+        if (q8) {   // ggml's quantize_row_q8_0_ref
+            const float d = amax / 127.f, id = d ? 1.f / d : 0.f;
+            const uint16_t dh = basalt::kernels::f16_from_f32(d);
+            std::memcpy(o, &dh, 2);
+            for (int i = 0; i < 32; ++i) o[2 + i] = (uint8_t) (int8_t) roundf(x[i] * id);
+        } else {    // ggml's quantize_row_q4_0_ref
+            const float d = mx / -8.f, id = d ? 1.f / d : 0.f;
+            const uint16_t dh = basalt::kernels::f16_from_f32(d);
+            std::memcpy(o, &dh, 2);
+            for (int i = 0; i < 16; ++i) {
+                const int x0 = std::min(15, (int) (int8_t) (x[i] * id + 8.5f));
+                const int x1 = std::min(15, (int) (int8_t) (x[16 + i] * id + 8.5f));
+                o[2 + i] = (uint8_t) (x0 | (x1 << 4));
+            }
+        }
+    }
+    check(conv_out_bytes(conv, n * 2) == want.size(), q8 ? "q8_0 output bytes" : "q4_0 output bytes");
+    for (const bool to_dev : {false, true}) {
+        if (to_dev && !has_device()) continue;
+        std::vector<uint8_t> got(want.size());
+        void* dev = nullptr;
+        if (to_dev && cudaMalloc(&dev, got.size()) != cudaSuccess) {
+            check(false, "block device buffer");
+            continue;
+        }
+        LoadPlan plan;
+        LoadItem it;
+        it.file = plan.file(path);
+        it.off = off;
+        it.bytes = n * 2;
+        if (to_dev) it.dev = dev;
+        else it.host = got.data();
+        it.conv = conv;
+        plan.add(it);
+        Loader loader;
+        std::string err;
+        check(loader.run(plan, err), q8 ? "q8_0 run" : "q4_0 run");
+        if (to_dev) {
+            cudaMemcpy(got.data(), dev, got.size(), cudaMemcpyDeviceToHost);
+            cudaFree(dev);
+        }
+        check(got == want, to_dev ? (q8 ? "q8_0 blocks on the device" : "q4_0 blocks on the device")
+                                  : (q8 ? "q8_0 blocks in host memory" : "q4_0 blocks in host memory"));
+    }
+    {   // a range that is not whole blocks
+        std::vector<uint8_t> out(64);
+        LoadPlan plan;
+        LoadItem it;
+        it.file = plan.file(path);
+        it.bytes = 100;
+        it.host = out.data();
+        it.conv = conv;
+        plan.add(it);
+        Loader loader;
+        std::string err;
+        check(!loader.run(plan, err), q8 ? "a q8_0 range of partial blocks is refused" : "a q4_0 range of partial blocks is refused");
+    }
+    std::filesystem::remove(path);
 }
 
 void errors(const TestFile& f) {
@@ -318,8 +524,75 @@ void memory_sources(const TestFile& f) {
     }
 }
 
+// a plan's steps run once its reads have landed and before its copies from memory; an appended plan brings its steps,
+// a plan of steps alone runs them, and a step that fails fails the run
+void steps(const TestFile& f) {
+    for (int threads : {1, 8}) {
+        constexpr uint64_t kLen = (20u << 20) + 77;
+        std::vector<uint8_t> first(kLen), second(kLen, 0xEE);
+        LoadPlan plan;
+        LoadItem copy;
+        copy.from = first.data();
+        copy.bytes = kLen;
+        copy.host = second.data();
+        copy.count = 0;
+        plan.add(copy);
+        LoadPlan reads;
+        LoadItem read;
+        read.file = reads.file(f.path);
+        read.off = 333;
+        read.bytes = kLen;
+        read.host = first.data();
+        reads.add(read);
+        int ran = 0;
+        bool landed = false, before_copy = false;
+        reads.after_reads([&](std::string&) {
+            ++ran;
+            landed = std::memcmp(first.data(), f.bytes.data() + 333, kLen) == 0;
+            before_copy = second[0] == 0xEE && second[kLen - 1] == 0xEE;
+            return true;
+        });
+        plan.append(reads);
+        check(plan.steps().size() == 1, "an appended plan brings its steps");
+        Loader loader(threads);
+        std::string err;
+        check(loader.run(plan, err), "a run with a step");
+        check(ran == 1 && landed && before_copy, "a step runs once, after the reads and before the copies");
+        check(std::memcmp(second.data(), f.bytes.data() + 333, kLen) == 0, "the copies after a step");
+    }
+    {
+        LoadPlan only;
+        bool ran = false;
+        only.after_reads([&](std::string&) { ran = true; return true; });
+        Loader loader;
+        std::string err;
+        check(!only.empty() && loader.run(only, err) && ran, "a plan of steps alone runs them");
+    }
+    {
+        std::vector<uint8_t> dst(4096), out(4096, 0xEE);
+        LoadPlan plan;
+        LoadItem read;
+        read.file = plan.file(f.path);
+        read.bytes = dst.size();
+        read.host = dst.data();
+        plan.add(read);
+        LoadItem copy;
+        copy.from = dst.data();
+        copy.bytes = dst.size();
+        copy.host = out.data();
+        copy.count = 0;
+        plan.add(copy);
+        plan.after_reads([](std::string& e) { e = "step refused"; return false; });
+        Loader loader;
+        std::string err;
+        check(!loader.run(plan, err) && err == "step refused" && out[0] == 0xEE, "a failed step fails the run before the copies");
+    }
+}
+
 void descriptor(const TestFile& f) {
     const int fd = basalt::platform::open_fd_utf8(f.path);
+    check(fd >= 0, "open descriptor");
+    if (fd < 0) return;
     std::vector<uint8_t> dst(100000);
     LoadPlan plan;
     LoadItem it;
@@ -343,7 +616,10 @@ void device(const TestFile& f) {
         for (int threads : {1, 2}) {
             constexpr uint64_t kItems = 24, kLen = (5u << 20) + 123;
             void* d = nullptr;
-            check(cudaMalloc(&d, kItems * kLen) == cudaSuccess, "cudaMalloc");
+            if (cudaMalloc(&d, kItems * kLen) != cudaSuccess) {
+                check(false, "slot reuse device buffer");
+                return;
+            }
             LoadPlan plan;
             const int file = plan.file(f.path);
             for (uint64_t i = 0; i < kItems; ++i) {
@@ -359,7 +635,11 @@ void device(const TestFile& f) {
             big.off = 4096;
             big.bytes = 33u << 20;
             void* bigd = nullptr;
-            check(cudaMalloc(&bigd, big.bytes) == cudaSuccess, "cudaMalloc");
+            if (cudaMalloc(&bigd, big.bytes) != cudaSuccess) {
+                check(false, "slot reuse long item buffer");
+                cudaFree(d);
+                return;
+            }
             big.dev = bigd;
             plan.add(big);
             Loader loader(threads);
@@ -382,10 +662,14 @@ void device(const TestFile& f) {
     {   // blobs whose sizes and offsets are not multiples of the block size, into slots of one arena, with staging
         // that sits beside an odd-sized pinned allocation
         void* odd = nullptr;
-        check(cudaHostAlloc(&odd, 1000, cudaHostAllocPortable) == cudaSuccess, "pinned allocation");
         constexpr uint64_t kBlob = 1382401, kSlot = (kBlob + 255) / 256 * 256, kCount = 6, kBase = (2u << 20) + 777;
         void* arena = nullptr;
-        check(cudaMalloc(&arena, kSlot * kCount) == cudaSuccess, "cudaMalloc");
+        if (cudaHostAlloc(&odd, 1000, cudaHostAllocPortable) != cudaSuccess ||
+            cudaMalloc(&arena, kSlot * kCount) != cudaSuccess) {
+            check(false, "unaligned blob buffers");
+            cudaFreeHost(odd);
+            return;
+        }
         LoadPlan plan;
         const int file = plan.file(f.path);
         const uint64_t order[kCount] = {3, 1, 4, 0, 5, 2};
@@ -414,7 +698,10 @@ void device(const TestFile& f) {
                         {f.bytes.size() - 100, 100}};
     for (const R& r : ranges) {
         void* d = nullptr;
-        check(cudaMalloc(&d, r.len) == cudaSuccess, "cudaMalloc");
+        if (cudaMalloc(&d, r.len) != cudaSuccess) {
+            check(false, "device range buffer");
+            return;
+        }
         LoadPlan plan;
         LoadItem it;
         it.file = plan.file(f.path);
@@ -436,7 +723,11 @@ void device(const TestFile& f) {
         for (size_t i = 0; i < src.size(); ++i) src[i] = (uint8_t) (i * 31);
         void* d = nullptr;
         void* w = nullptr;
-        check(cudaMalloc(&d, src.size()) == cudaSuccess && cudaMalloc(&w, 8 << 20) == cudaSuccess, "cudaMalloc");
+        if (cudaMalloc(&d, src.size()) != cudaSuccess || cudaMalloc(&w, 8 << 20) != cudaSuccess) {
+            check(false, "host source buffers");
+            cudaFree(d);
+            return;
+        }
         LoadPlan plan;
         LoadItem a;
         a.from = src.data();
@@ -474,8 +765,14 @@ void device(const TestFile& f) {
         void* d = nullptr;
         void* d2 = nullptr;
         uint8_t* h = nullptr;
-        check(cudaMalloc(&d, kLen) == cudaSuccess && cudaMalloc(&d2, kLen) == cudaSuccess &&
-                  cudaHostAlloc((void**) &h, kLen, cudaHostAllocPortable) == cudaSuccess, "allocations");
+        if (cudaMalloc(&d, kLen) != cudaSuccess || cudaMalloc(&d2, kLen) != cudaSuccess ||
+            cudaHostAlloc((void**) &h, kLen, cudaHostAllocPortable) != cudaSuccess) {
+            check(false, "device copies buffers");
+            cudaFree(d);
+            cudaFree(d2);
+            cudaFreeHost(h);
+            return;
+        }
         LoadPlan plan;
         LoadItem back;
         back.from = (const uint8_t*) d;
@@ -508,20 +805,92 @@ void device(const TestFile& f) {
     }
 }
 
+// A start's pass reads the card's share first though the plan queued its RAM item first: one worker, so the order is the
+// order the bytes land in, read back from the bar's lines (`into cuda0`, `weights`, `into ram`).  Last: it announces a
+// start's total, which every later placement would count against.
+void cards_first(const TestFile& f) {
+    if (!has_device()) return;
+    constexpr uint64_t kLen = 16u << 20;   // one staging piece each: every placement is a line of the bar
+    void* d = nullptr;
+    uint8_t* h = (uint8_t*) basalt::platform::alloc_aligned(kLen, 4096);
+    if (cudaMalloc(&d, kLen) != cudaSuccess || h == nullptr) {
+        check(false, "cards first: buffers");
+        cudaFree(d);
+        basalt::platform::free_aligned(h);
+        return;
+    }
+    LoadPlan plan;
+    const int file = plan.file(f.path);
+    LoadItem ram;
+    ram.file = file;
+    ram.off = 8192;
+    ram.bytes = kLen;
+    ram.host = h;
+    plan.add(ram);
+    LoadItem card = ram;
+    card.off = 4096 * 3 + 5;
+    card.host = nullptr;
+    card.dev = d;
+    plan.add(card);
+    const std::string path = (std::filesystem::current_path() / "loader_test_bar.txt").string();
+    std::fflush(stderr);
+    check(std::freopen(path.c_str(), "w", stderr) != nullptr, "cards first: capture the bar");
+    Loader loader(1);
+    std::string err;
+    const bool ok = place_start(loader, plan, err);
+    std::fflush(stderr);
+    const std::string after = path + ".after";   // let go of the file before reading it (Windows)
+    check(std::freopen(after.c_str(), "w", stderr) != nullptr, "cards first: release the bar");
+    check(ok, "cards first: run");
+    std::vector<uint8_t> back(kLen);
+    check(cudaMemcpy(back.data(), d, kLen, cudaMemcpyDeviceToHost) == cudaSuccess &&
+              std::memcmp(back.data(), f.bytes.data() + card.off, kLen) == 0 && std::memcmp(h, f.bytes.data() + ram.off, kLen) == 0,
+          "cards first: bytes");
+    std::ifstream in(path);
+    std::vector<std::string> seq;   // "cuda0", "ram" and the weights counts, in order
+    std::vector<std::string> shares;   // the share lines, as printed
+    for (std::string l; std::getline(in, l);) {
+        unsigned long long a = 0, b = 0;
+        char into[32] = {};
+        if (l.rfind("basalt load: share ", 0) == 0) shares.push_back(l.substr(19));
+        else if (l == "basalt load: stages cuda0 ram") seq.push_back("stages");
+        else if (std::sscanf(l.c_str(), "basalt load: into %31s", into) == 1) seq.push_back(into);
+        else if (std::sscanf(l.c_str(), "basalt load: weights %llu %llu", &a, &b) == 2) seq.push_back(std::to_string(a));
+    }
+    in.close();
+    const std::vector<std::string> want = {"0", "stages", "cuda0", std::to_string(kLen), "ram", std::to_string(2 * kLen)};
+    check(seq == want, "cards first: the card's bytes land first, then the bar reads ram");
+    const std::string k = std::to_string(kLen);
+    check(shares == std::vector<std::string>{"cuda0 0 " + k, "ram 0 " + k, "cuda0 " + k + " " + k, "ram " + k + " " + k},
+          "cards first: each share announced at 0, then once at its own total");
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    std::filesystem::remove(after, ec);
+    cudaFree(d);
+    basalt::platform::free_aligned(h);
+}
+
 }  // namespace
 
 int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);   // FAIL lines survive a crash with stdout on a pipe
     TestFile f((size_t) 40 << 20 | 777);
     host_ranges(f, 1);
     host_ranges(f, 8);
     coalescing(f);
+    shares_by_target();
+    ram_table(f);
     conversions(f);
+    bf16_blocks(Conv::Bf16ToQ8_0);
+    bf16_blocks(Conv::Bf16ToQ4_0);
     errors(f);
     host_aligned(f);
     adjacent_device_allocations();
     memory_sources(f);
+    steps(f);
     descriptor(f);
     device(f);
+    cards_first(f);
     std::printf("loader_test: %s\n", fails ? "FAIL" : "ok");
     return fails ? 1 : 0;
 }
