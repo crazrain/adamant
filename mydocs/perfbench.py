@@ -2,9 +2,9 @@ import json, time, statistics, urllib.request, glob, random
 
 URL = "http://192.168.55.105:8080/v1/chat/completions"
 MET = "http://192.168.55.105:8080/metrics"
-MODEL = "Qwen3.8-Flash-Next"
 REPO = "/Users/rainn/study/ai/adamant"
 import os
+MODEL = os.environ.get("PERFBENCH_MODEL") or "Qwen3.8-Flash-Next"  # the served model's id; /v1/models lists it
 TAG = os.environ.get("PERFBENCH_TAG") or time.strftime("%Y%m%d")  # cache-invalidating run tag: date+condition
 
 # corpus: repo docs, same recipe as docs/benchmarks/strata-comparison.md
