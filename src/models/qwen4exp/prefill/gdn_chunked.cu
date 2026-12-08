@@ -56,11 +56,11 @@ uint64_t gdn_work_bytes(int64_t T) {
         default: return prefill_flash::gdn_work_bytes(T);
     }
 }
-void gdn_recurrence(float* state, const float* h, const float* gate, const float* beta, const float* z, const float* gamma, float eps, void* work, float* y, uint16_t* y16, int64_t T, void* stream) {
+void gdn_recurrence(float* state, const float* h, const float* gate, const float* beta, const float* z, const float* gamma, float eps, void* work, float* y, uint16_t* y16, int64_t T, void* stream, bool silu) {
     switch (shape_index()) {
-        case kMoeShape: prefill_moe::gdn_recurrence(state, h, gate, beta, z, gamma, eps, work, y, y16, T, stream); break;
-        case kA3bShape: prefill_a3b::gdn_recurrence(state, h, gate, beta, z, gamma, eps, work, y, y16, T, stream); break;
-        default: prefill_flash::gdn_recurrence(state, h, gate, beta, z, gamma, eps, work, y, y16, T, stream); break;
+        case kMoeShape: prefill_moe::gdn_recurrence(state, h, gate, beta, z, gamma, eps, work, y, y16, T, stream, silu); break;
+        case kA3bShape: prefill_a3b::gdn_recurrence(state, h, gate, beta, z, gamma, eps, work, y, y16, T, stream, silu); break;
+        default: prefill_flash::gdn_recurrence(state, h, gate, beta, z, gamma, eps, work, y, y16, T, stream, silu); break;
     }
 }
 

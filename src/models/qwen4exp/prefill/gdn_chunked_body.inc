@@ -356,7 +356,7 @@ __global__ void __launch_bounds__(NTH, 2) gdn_chunk_kernel(float* __restrict__ s
 
 // the output norm over a head's 128 columns, into the FP16 copy the out projection reads
 __device__ __forceinline__ float sigm(float x) { return 1.0f / (1.0f + __expf(-x)); }
-__global__ void __launch_bounds__(S) gdn_out_norm_kernel(const float* __restrict__ z, const float* __restrict__ gamma,
+template<bool SILU> __global__ void __launch_bounds__(S) gdn_out_norm_kernel(const float* __restrict__ z, const float* __restrict__ gamma,
                                                          float eps, const float* __restrict__ y,
                                                          uint16_t* __restrict__ y16) {
     __shared__ float wsum[4];
@@ -370,7 +370,8 @@ __global__ void __launch_bounds__(S) gdn_out_norm_kernel(const float* __restrict
     if ((col & 31) == 0) wsum[col >> 5] = sp;
     __syncthreads();
     const float ss = wsum[0] + wsum[1] + wsum[2] + wsum[3];
-    const float v = oc * rsqrtf(ss / (float) S + eps) * gamma[col] * sigm(z[t * HV * S + head * S + col]);
+    const float zv = z[t * HV * S + head * S + col];
+    const float v = oc * rsqrtf(ss / (float) S + eps) * gamma[col] * (SILU ? zv * sigm(zv) : sigm(zv));
     y16[at] = __half_as_ushort(__float2half_rn(v));
 }
 
@@ -390,7 +391,7 @@ uint64_t gdn_work_bytes(int64_t T) {
 }
 
 void gdn_recurrence(float* state, const float* h, const float* gate, const float* beta, const float* z,
-                    const float* gamma, float eps, void* work, float* y, uint16_t* y16, int64_t T, void* stream) {
+                    const float* gamma, float eps, void* work, float* y, uint16_t* y16, int64_t T, void* stream, bool silu) {
     if (T > 0) {
         const cudaStream_t s = (cudaStream_t) stream;
         const int chunks = (int) ((T + CK - 1) / CK);
@@ -411,7 +412,8 @@ void gdn_recurrence(float* state, const float* h, const float* gate, const float
             attr[dev].store(true, std::memory_order_release);
         }
         gdn_chunk_kernel<<<HV * (S / DV), NTH, sizeof(ChunkShared), s>>>(state, h, qk, ctl, y, (int) T);
-        gdn_out_norm_kernel<<<dim3((unsigned) T, HV), S, 0, s>>>(z, gamma, eps, y, y16);
+        if (silu) gdn_out_norm_kernel<true><<<dim3((unsigned) T, HV), S, 0, s>>>(z, gamma, eps, y, y16);
+        else gdn_out_norm_kernel<false><<<dim3((unsigned) T, HV), S, 0, s>>>(z, gamma, eps, y, y16);
     }
     check("gdn_recurrence");
 }
