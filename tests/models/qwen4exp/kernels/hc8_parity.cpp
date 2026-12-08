@@ -14,6 +14,8 @@
 #include "basalt/models/qwen4exp/kernels/fused_gr.hpp"
 #include "basalt/models/qwen4exp/kernels/gr.hpp"
 #include "basalt/models/qwen4exp/kernels/hc_fused.hpp"
+
+#include "basalt/models/qwen4exp/shape.hpp"
 #include "basalt/models/qwen4exp/prefill/gemm.hpp"
 
 #include <cuda_runtime.h>
