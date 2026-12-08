@@ -1209,10 +1209,12 @@ class Service:
                         except EngineDied as e:
                             finish = "error"
                             self._say_died(e)
+                            self.engine.note_request_error(e)
                             raise
                         except ValueError as e:             # the engine's ERR line
                             finish = "error"
                             print(f"[server] error: engine reported {e}", flush=True)
+                            self.engine.note_request_error(e)
                             raise
                         except GeneratorExit:               # the client went away
                             leaving = True                  # an unacknowledged STOP below must not replace this
@@ -1223,6 +1225,7 @@ class Service:
                             except EngineSilent as e:   # the STOP was never acknowledged
                                 finish = "error"
                                 self._say_died(e)
+                                self.engine.note_request_error(e)
                                 if not leaving and not cancel.is_set():
                                     raise
                         run_last = getattr(self.engine, "last", None)

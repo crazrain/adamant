@@ -457,6 +457,15 @@ class ProcessEngine:
         for q in slot_q:
             q.put(None)
 
+    def note_request_error(self, why: str) -> None:
+        """The request's end=error reason into the engine log, where the death note and the console tail read."""
+        if hasattr(self.log, "write"):
+            try:
+                self.log.write(f"[server] request error: {why}\n")
+                self.log.flush()
+            except (OSError, ValueError):
+                pass
+
     def death_note(self) -> str:
         """What is known of why the engine ended: its exit code or signal and its last error line, never a guess."""
         if getattr(self, "silent_note", None):          # the server ended it
