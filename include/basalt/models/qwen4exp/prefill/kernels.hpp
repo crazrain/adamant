@@ -57,7 +57,7 @@ uint64_t gdn_work_bytes(int64_t T);
 /// rounded to BF16, the state [key][value head][value] kept in FP32; y16[t] = rmsnorm(o) * gamma * sigmoid(z) in FP16
 /// (what the out projection reads); y is FP32 scratch, work gdn_work_bytes(T) bytes.
 void gdn_recurrence(float* state, const float* h, const float* gate, const float* beta, const float* z,
-                    const float* gamma, float eps, void* work, float* y, uint16_t* y16, int64_t T, void* stream, bool silu);
+                    const float* gamma, float eps, void* work, float* y, uint16_t* y16, int64_t T, void* stream, bool silu = false);
 
 // ---- MoE
 /// softmax over the n_expert, top-k (ties to the lower id), weights renormalised over the k (the native router).
