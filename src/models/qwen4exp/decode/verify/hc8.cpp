@@ -84,7 +84,6 @@ bool fp8_held(const std::string& name, int64_t lb, int64_t le) {
 void fp8_read_into(const HcFp8Copy& c, uint8_t* at, LoadPlan& reads) {
     int dev = 0;
     cudaGetDevice(&dev);
-    if (!basalt::kernels::hc_fp8_mix_supported()) return;  // the FP8 mix chain needs tensor-map loads
     LoadItem it;
     it.file = reads.file(c.path);
     it.off = c.codes;

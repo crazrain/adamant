@@ -14,10 +14,12 @@
 #include <math_constants.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <utility>
 
 namespace basalt::kernels::fp8_tma {
