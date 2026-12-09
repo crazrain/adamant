@@ -860,6 +860,10 @@ bool fused_gr_selftest(bool ok_variant[4], std::string why[4]) {
 
 }  // namespace
 
+#ifdef Q4_IS_A3B
+int fused_gr_variant() { return 0; }
+void fused_gr_check() {}
+#else
 int fused_gr_variant() {
     int dev = 0;
     cudaGetDevice(&dev);
@@ -894,6 +898,7 @@ void fused_gr_check() {
     basalt::log::info("basalt hc", "CUDA%d: the hyper-connection read runs as %s%s", dev, what[use],
                  use >= kHcSplit ? "; checked bit for bit against the plain read on this card" : "");
 }
+#endif
 
 
 }  // namespace Q4_NS

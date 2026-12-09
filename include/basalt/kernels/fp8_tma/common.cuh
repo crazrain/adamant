@@ -6,6 +6,8 @@
 #pragma once
 
 #include "basalt/log.hpp"
+#include <atomic>
+#include <mutex>
 #include <cuda.h>
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
@@ -209,15 +211,16 @@ __device__ __forceinline__ void cta_mbarrier_wait(std::uint64_t* barrier, std::u
     asm volatile("{\n"
                  ".reg .pred done;\n"
                  ".reg .b32 parity;\n"
+                 ".reg .b32 v;\n"
                  "wait_loop_%=: \n"
-                 "ld.acquire.shared.b32 %0, [%1];\n"
-                 "and.b32 parity, %0, 1;\n"
-                 "setp.eq.b32 done, parity, %2;\n"
+                 "ld.acquire.cta.shared.b32 v, [%0];\n"
+                 "and.b32 parity, v, 1;\n"
+                 "setp.eq.b32 done, parity, %1;\n"
                  "@done bra wait_done_%=;\n"
                  "bra wait_loop_%=;\n"
                  "wait_done_%=: \n"
                  "}\n"
-                 : "=&r"(seq)
+                 :
                  : "r"(smem_addr(seq)), "r"(target)
                  : "memory");
 #endif
@@ -247,7 +250,7 @@ __device__ __forceinline__ void cta_mbarrier_arrive_expect_tx(std::uint64_t* bar
     (void) bytes;
     cp_wait<0>();
     const unsigned next = *seq + 1u;
-    asm volatile("st.release.shared.b32 [%0], %1;" :: "r"(smem_addr(seq)), "r"(next) : "memory");
+    asm volatile("st.release.cta.shared.b32 [%0], %1;" :: "r"(smem_addr(seq)), "r"(next) : "memory");
 #endif
 }
 
@@ -371,7 +374,7 @@ __device__ __forceinline__ float2 bf16x2_bits_to_float2(std::uint32_t bits) {
 }
 
 __device__ __forceinline__ unsigned fp8_e4m3x2_to_bf16x2_bits(unsigned packed) {
-#if __CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 2)
+#if __CUDA_ARCH__ >= 900 && (__CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 2))
     unsigned result;
     asm("cvt.rn.bf16x2.e4m3x2 %0, %1;" : "=r"(result) : "h"(static_cast<std::uint16_t>(packed)));
     return result;
@@ -423,10 +426,18 @@ template <class... KernelArgs, class... CallArgs>
 
 // Every producer CTA must call this at least once or exit. This enables dependent scheduling but does not make
 // producer writes visible to the consumer.
-__device__ __forceinline__ void trigger_dependents() { cudaTriggerProgrammaticLaunchCompletion(); }
+__device__ __forceinline__ void trigger_dependents() {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+    cudaTriggerProgrammaticLaunchCompletion();
+#endif
+}
 
 // Call on every consumer control path before its first access to producer-dependent data.
-__device__ __forceinline__ void wait_for_dependencies() { cudaGridDependencySynchronize(); }
+__device__ __forceinline__ void wait_for_dependencies() {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+    cudaGridDependencySynchronize();
+#endif
+}
 
 // ---- host launch helpers ------------------------------------------------------------------------------------------
 

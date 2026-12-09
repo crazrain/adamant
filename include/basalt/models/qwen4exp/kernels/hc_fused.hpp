@@ -31,6 +31,10 @@ struct HcFusedArgs {
     float* R_out = nullptr;             ///< == R for the in-place update
     bool apply = false;                 ///< fold the previous half's write
     const float* bo_prev = nullptr;     ///< [T][n_embd]
+    const float* c_parts = nullptr;     ///< [m][c_k][n_embd], parts mode
+    const float* c_w = nullptr;         ///< [m][c_k]
+    const float* c_shared = nullptr;    ///< [m][n_embd] or null
+    int c_k = 0;                        ///< parts count
     const float* inj_prev = nullptr;    ///< [T][hc]
     const float* w_norm = nullptr;      ///< [hc * n_embd] f32
     const uint16_t* w_down = nullptr;   ///< bf16 [hc_lr][hc * n_embd]

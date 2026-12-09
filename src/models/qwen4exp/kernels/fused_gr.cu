@@ -63,11 +63,21 @@ int fused_gr_variant();
 #include "fused_gr_body.inc"
 #undef Q4_NS
 #undef Q4_SHAPE
+namespace q4_a3b {
+bool fused_gr_supported(int64_t n_embd, int64_t hc, int64_t hc_lr);
+void fused_gr_read(const FusedGrArgs& a, void* stream);
+void fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, void* stream, unsigned long long* stamp_buf,
+                         int stamp_i0);
+void fused_gr_check();
+int fused_gr_variant();
+}
 #define Q4_NS q4_a3b
 #define Q4_SHAPE kA3b
+#define Q4_IS_A3B
 #include "fused_gr_body.inc"
 #undef Q4_NS
 #undef Q4_SHAPE
+#undef Q4_IS_A3B
 // the 2048-wide shape's matrices are the pack's FP8 rows (read by hc_fp8, NInfer's FP8 mix chain, one token at a time)
 // or its 8-bit copies (the copy of the body above)
 static void a3b_fp8_read(const FusedGrArgs& a, void* stream) {
@@ -100,10 +110,6 @@ static void a3b_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, v
     if (n_tok <= 0 || !hc_fp8_mix_has(a[0].w_down)) return q4_a3b::fused_gr_read_multi(a, n_tok, xn_scratch, stream, stamp_buf, stamp_i0);
     for (int t = 0; t < n_tok; ++t) a3b_fp8_read(a[t], stream);
 }
-bool fused_gr_supported(int64_t n_embd, int64_t hc, int64_t hc_lr) { return n_embd == 2048 && hc == 4 && hc_lr == 256; }
-int fused_gr_variant() { return 0; }
-void fused_gr_check() {}
-}  // namespace q4_a3b
 
 // the entry points, to the active shape's copy
 bool fused_gr_supported(int64_t n_embd, int64_t hc, int64_t hc_lr) {
