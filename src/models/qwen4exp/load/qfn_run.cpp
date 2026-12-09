@@ -88,6 +88,7 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
             basalt::core::hc8_set_table(std::move(table));
         }
         basalt::core::hc8_set_table(std::move(table));
+        if (!basalt::core::hc_fp8_read(model_file, merr)) return fatal_start_error(o.model + ": " + merr);
         // the projections the pack holds as int8 copies (meta.dense_i8) are served from those, never from their
         // GGUF blocks
         std::set<std::string> i8_names;

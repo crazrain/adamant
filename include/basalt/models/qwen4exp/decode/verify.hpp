@@ -770,5 +770,8 @@ bool hc_fp8_place(WeightTable& wt, int64_t lb, int64_t le, uint8_t* at, LoadPlan
 /// The draft layer's copy of `name` ("mtp." + its mtp/dense name) on the current device, registered with hc_nf: its
 /// codes (the key its reads pass as the matrix), or nullptr (no such copy, or no VRAM).
 const uint8_t* hc_fp8_draft(const std::string& name, int rows, int cols, LoadPlan& reads);
+/// Registers the pack's hc_fp8 copy of `name` (hc_nf.hpp) on the current device, keyed by the bf16 matrix `w`; its
+/// bytes are read from the file in `reads'` pass.  False: no such copy, or no VRAM.
+bool hc_fp8_adopt(const std::string& name, const uint16_t* w, int rows, int cols, LoadPlan& reads);
 
 }  // namespace basalt::core

@@ -315,6 +315,11 @@ bool MtpDrafter::load(const MtpFiles& files, const ModelGeometry& g, SessionStat
                         err = "mtp: no 8-bit copy of " + n;
                         return false;
                     }
+                    if (g.n_embd == 2048 && n.find("inject") == std::string::npos &&
+                        !hc_fp8_adopt("mtp." + n, w, rows, cols, plan)) {
+                        err = "mtp: no FP8 copy of " + n + " (the pack's hc_fp8 section)";
+                        return false;
+                    }
                     return true;
                 };
                 if (!prepare(s + "input_mix_weight_down.weight", LR, D) || !prepare(s + "input_mix_weight_up.weight", D, LR) ||

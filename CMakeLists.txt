@@ -284,6 +284,12 @@ add_library(kernels STATIC src/kernels/cuda/quantize_act.cu
                         src/kernels/cuda/iq_kernels.cu
                         src/ngram/ple_reader.cpp)
 target_link_libraries(kernels PUBLIC core artifact)
+# NInfer's row-scaled E4M3 W8A8 GEMM (the block-scaled FP8 mma needs the a-variant of the architecture); its device
+# templates are include/basalt/kernels/nf/*.cuh
+add_library(fp8_nf STATIC src/kernels/cuda/fp8_gemm.cu)
+set_target_properties(fp8_nf PROPERTIES CUDA_ARCHITECTURES 89a)
+target_include_directories(fp8_nf PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(fp8_nf PUBLIC ${_gpu_runtime_target})
 # the tensor-core prompt attention vs the FP32 kernel and FP64 (GPU, synthetic, no model); with
 if(BUILD_TESTING)
   add_executable(qsa_prompt_attn_parity tests/models/qwen4exp/kernels/qsa_prompt_attn_parity.cpp)
