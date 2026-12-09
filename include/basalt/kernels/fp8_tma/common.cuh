@@ -216,10 +216,16 @@ __device__ __forceinline__ void cta_mbarrier_arrive(std::uint64_t* barrier) {
 }
 
 __device__ __forceinline__ void cta_mbarrier_arrive_expect_tx(std::uint64_t* barrier, std::uint32_t bytes) {
+#if __CUDA_ARCH__ >= 900
     asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;"
                  :
                  : "r"(smem_addr(barrier)), "r"(bytes)
                  : "memory");
+#else
+    // Ada: the barrier takes the bytes of the pending cp.async ops instead of an explicit count
+    (void) bytes;
+    asm volatile("cp.async.mbarrier.arrive.shared::cta.b64 _, [%0];" : : "r"(smem_addr(barrier)) : "memory");
+#endif
 }
 
 __device__ __forceinline__ void cta_mbarrier_fence_init() {
