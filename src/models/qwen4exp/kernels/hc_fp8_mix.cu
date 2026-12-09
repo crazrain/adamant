@@ -381,22 +381,23 @@ __global__ __launch_bounds__(SmallDownSchedule<Sg, Columns>::kThreads, 1) void d
     const int row = blockIdx.x / Sg::kSegmentPartitions * Rows;
     const int first_k = blockIdx.x % Sg::kSegmentPartitions * Steps;
     const int token0 = Sg::kTokenMajorPartials ? blockIdx.y * Columns : 0;
+    unsigned* seq_full = cta_mbarrier_seq(full, Stages);
+    unsigned* seq_empty = seq_full + Stages;
     if (threadIdx.x == 0) {
 #pragma unroll
         for (int stage = 0; stage < Stages; ++stage) {
             cta_mbarrier_init(full + stage, 1);
             cta_mbarrier_init(empty + stage, S::kConsumerWarps);
         }
-        cta_mbarrier_fence_init();
     }
-    __syncthreads();
+    cta_mbarrier_fence_init(full, Stages);
     if (threadIdx.x < S::kProducerThreads) {
         if (threadIdx.x == 0) {
 #pragma unroll
             for (int kt = 0; kt < Steps; ++kt) {
                 const int stage = kt % Stages;
-                cta_mbarrier_wait(empty + stage, 1U ^ ((kt / Stages) & 1U));
-                cta_mbarrier_arrive_expect_tx(full + stage, (Columns + Rows) * K);
+                cta_mbarrier_wait(empty + stage, 1U ^ ((kt / Stages) & 1U), seq_empty + stage);
+                cta_mbarrier_arrive_expect_tx(full + stage, (Columns + Rows) * K, seq_full + stage);
                 tma_load_2d(x + stage * Columns * K, maps.activation.get(), (first_k + kt) * K, token0, full + stage);
                 tma_load_2d(w + stage * Rows * K, maps.weight.get(), (first_k + kt) * K, row, full + stage);
             }
@@ -408,10 +409,10 @@ __global__ __launch_bounds__(SmallDownSchedule<Sg, Columns>::kThreads, 1) void d
 #pragma unroll
     for (int kt = 0; kt < Steps; ++kt) {
         const int stage = kt % Stages;
-        cta_mbarrier_wait(full + stage, (kt / Stages) & 1U);
+        cta_mbarrier_wait(full + stage, (kt / Stages) & 1U, seq_full + stage);
         fp8_mma_compute_stage<S>(x + stage * Columns * K, w + stage * Rows * K, sum, warp, lane);
         __syncwarp();
-        if (lane == 0) cta_mbarrier_arrive(empty + stage);
+        if (lane == 0) cta_mbarrier_arrive(empty + stage, seq_empty + stage);
     }
 #pragma unroll
     for (int mt = 0; mt < S::kMmaTokens; ++mt) {
@@ -587,7 +588,7 @@ __global__ __launch_bounds__(128, 2) void grouped_up_kernel(const std::uint8_t* 
 template <class S>
 struct TmaUpSchedule : S {
     static constexpr bool kTmaSwizzle = true;
-    static constexpr int kSharedBytes = S::kSharedBytes + S::kStages * sizeof(std::uint64_t);
+    static constexpr int kSharedBytes = S::kSharedBytes + S::kStages * sizeof(std::uint64_t) + S::kStages * 8;
     static constexpr int kOperandBytes = S::kStages * (S::kBlockRows + S::kBlockTokens) * S::kBlockK;
     static_assert(S::kStages == 2 && kSharedBytes <= 99 * 1024 && kOperandBytes == S::kSharedBytes);
 };
@@ -670,13 +671,16 @@ __global__ __launch_bounds__(S::kThreads, S::kMinBlocksPerSm) void up_tma(const 
     extern __shared__ __align__(128) unsigned char shared[];
     auto* weights = shared + S::kStages * Tokens * K;
     auto* barriers = reinterpret_cast<std::uint64_t*>(shared + S::kOperandBytes);
+    unsigned* seq = cta_mbarrier_seq(barriers, S::kStages);
     if (tid == 0) {
 #pragma unroll
         for (int k = 0; k < S::kStages; ++k) cta_mbarrier_init(barriers + k, 1);
-        cta_mbarrier_fence_init();
+    }
+    cta_mbarrier_fence_init(barriers, S::kStages);
+    if (tid == 0) {
 #pragma unroll
         for (int k = 0; k < S::kStages; ++k) {
-            cta_mbarrier_arrive_expect_tx(barriers + k, (Rows + Tokens) * K);
+            cta_mbarrier_arrive_expect_tx(barriers + k, (Rows + Tokens) * K, seq + k);
             tma_load_2d(shared + k * Tokens * K, maps.activation.get(), k * K, token, barriers + k);
 #pragma unroll
             for (int stream = 0; stream < G::kStreams; ++stream)
@@ -684,11 +688,10 @@ __global__ __launch_bounds__(S::kThreads, S::kMinBlocksPerSm) void up_tma(const 
                             stream * G::kWidth + row_tile * F, barriers + k);
         }
     }
-    __syncthreads();
     float sum[S::kMmaTokens][S::kMmaRows][4]{};
 #pragma unroll
     for (int k = 0; k < S::kStages; ++k) {
-        cta_mbarrier_wait(barriers + k, 0U);
+        cta_mbarrier_wait(barriers + k, 0U, seq + k);
         if constexpr (FoldStreams)
             folded_stage<S>(shared + k * Tokens * K, weights + k * Rows * K, sum, warp % S::kWarpsRows,
                             warp / S::kWarpsRows, lane);

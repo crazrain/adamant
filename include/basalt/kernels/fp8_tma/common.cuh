@@ -181,9 +181,16 @@ __device__ __forceinline__ void cta_mbarrier_init(std::uint64_t* barrier, std::u
     asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;" : : "r"(smem_addr(barrier)), "r"(arrivals) : "memory");
 }
 
-__device__ __forceinline__ void cta_mbarrier_wait(std::uint64_t* barrier, std::uint32_t phase) {
+// The sequence counters behind a barrier pair: below compute capability 9 the mbarrier waits and the
+// transaction arrival do not exist, so producer and consumer hand phases through these counters.
+__device__ __forceinline__ unsigned* cta_mbarrier_seq(std::uint64_t* base, int stages) {
+    return reinterpret_cast<unsigned*>(smem_addr(base) + 16u * static_cast<unsigned>(stages));
+}
+
+__device__ __forceinline__ void cta_mbarrier_wait(std::uint64_t* barrier, std::uint32_t phase, unsigned* seq) {
     constexpr std::uint32_t kSuspendTicks = 0x989680;
 #if __CUDA_ARCH__ >= 900
+    (void) seq;
     asm volatile("{\n"
                  ".reg .pred done;\n"
                  "wait_loop_%=: \n"
@@ -196,40 +203,61 @@ __device__ __forceinline__ void cta_mbarrier_wait(std::uint64_t* barrier, std::u
                  : "r"(smem_addr(barrier)), "r"(phase), "r"(kSuspendTicks)
                  : "memory");
 #else
-    // Ada's mbarrier has no parity wait: spin on the plain try_wait (address, suspend ticks)
+    // Ada: the counter's completed-phase parity, one behind the counter itself
+    (void) barrier;
+    const unsigned target = phase ^ 1U;
     asm volatile("{\n"
                  ".reg .pred done;\n"
+                 ".reg .b32 parity;\n"
                  "wait_loop_%=: \n"
-                 "mbarrier.try_wait.shared::cta.b64 done, [%0], %1;\n"
+                 "ld.acquire.shared.b32 %0, [%1];\n"
+                 "and.b32 parity, %0, 1;\n"
+                 "setp.eq.b32 done, parity, %2;\n"
                  "@done bra wait_done_%=;\n"
                  "bra wait_loop_%=;\n"
                  "wait_done_%=: \n"
                  "}\n"
-                 :
-                 : "r"(smem_addr(barrier)), "r"(kSuspendTicks)
+                 : "=&r"(seq)
+                 : "r"(smem_addr(seq)), "r"(target)
                  : "memory");
 #endif
 }
 
-__device__ __forceinline__ void cta_mbarrier_arrive(std::uint64_t* barrier) {
+__device__ __forceinline__ void cta_mbarrier_arrive(std::uint64_t* barrier, unsigned* seq) {
+#if __CUDA_ARCH__ >= 900
+    (void) seq;
     asm volatile("mbarrier.arrive.shared::cta.b64 _, [%0];" : : "r"(smem_addr(barrier)) : "memory");
+#else
+    (void) barrier;
+    atomicAdd(seq, 1u);
+#endif
 }
 
-__device__ __forceinline__ void cta_mbarrier_arrive_expect_tx(std::uint64_t* barrier, std::uint32_t bytes) {
+__device__ __forceinline__ void cta_mbarrier_arrive_expect_tx(std::uint64_t* barrier, std::uint32_t bytes,
+                                                              unsigned* seq) {
 #if __CUDA_ARCH__ >= 900
+    (void) seq;
     asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;"
                  :
                  : "r"(smem_addr(barrier)), "r"(bytes)
                  : "memory");
 #else
-    // Ada: the barrier takes the bytes of the pending cp.async ops instead of an explicit count
+    // Ada: the producer's own cp.async groups finish first, then the counter publishes the stage
+    (void) barrier;
     (void) bytes;
-    asm volatile("cp.async.mbarrier.arrive.shared::cta.b64 _, [%0];" : : "r"(smem_addr(barrier)) : "memory");
+    cp_wait<0>();
+    const unsigned next = *seq + 1u;
+    asm volatile("st.release.shared.b32 [%0], %1;" :: "r"(smem_addr(seq)), "r"(next) : "memory");
 #endif
 }
 
-__device__ __forceinline__ void cta_mbarrier_fence_init() {
-    asm volatile("fence.mbarrier_init.release.cluster;" : : : "memory");
+__device__ __forceinline__ void cta_mbarrier_fence_init(std::uint64_t* base, int stages) {
+    unsigned* seq = cta_mbarrier_seq(base, stages);
+    for (int i = 0; i < 2 * stages; ++i) seq[i] = 0;
+#if __CUDA_ARCH__ >= 900
+    asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+#endif
+    __syncthreads();
 }
 
 // The caller owns tensor-map geometry, shared layout, and mbarrier transaction accounting.
