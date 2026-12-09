@@ -106,3 +106,14 @@ bool select_gpus(const std::string& text, const std::string& mode_text, const st
                  std::string& engine_value, std::vector<GpuCard>& used, std::string& err);
 
 }  // namespace basalt::program
+
+/// One expert tier's room: what it holds today and what it can still take.
+struct TierRoom {
+    uint64_t used = 0;      ///< bytes the tier's experts hold
+    uint64_t room = 0;      ///< bytes the tier can still take
+};
+
+/// The card each expert's bytes go to: the least loaded tier that fits, one closed out as it fills.
+std::vector<int> spread_experts(const std::vector<uint64_t>& bytes, const std::vector<TierRoom>& tiers);
+/// The tiers `spread_experts` named, in tier order.
+std::vector<size_t> tiers_holding(const std::vector<uint64_t>& bytes, const std::vector<TierRoom>& tiers);
