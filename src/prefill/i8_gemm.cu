@@ -108,18 +108,35 @@ __device__ __forceinline__ void mb_init(unsigned long long* b, unsigned n) {
     asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;" ::"r"(su(b)), "r"(n) : "memory");
 }
 __device__ __forceinline__ void mb_wait(unsigned long long* b, unsigned phase) {
+#if __CUDA_ARCH__ >= 900
     asm volatile("{\n.reg .pred d;\nw_%=:\nmbarrier.try_wait.parity.shared::cta.b64 d, [%0], %1, %2;\n@d bra e_%=;\nbra w_%=;\ne_%=:\n}\n"
                  ::"r"(su(b)), "r"(phase), "r"(0x989680u) : "memory");
+#else
+    // Ada: the counter's completed-phase parity, one behind the counter itself
+    const unsigned target = phase ^ 1U;
+    asm volatile("{\n.reg .pred done;\n.reg .b32 parity;\n.reg .b32 v;\nw_%=:\n"
+                 "ld.acquire.cta.shared.b32 v, [%0];\nand.b32 parity, v, 1;\n"
+                 "setp.eq.b32 done, parity, %1;\n@done bra e_%=;\nbra w_%=;\ne_%=:\n}\n"
+                 ::"r"(su(b)), "r"(target) : "memory");
+#endif
 }
 __device__ __forceinline__ void mb_arrive(unsigned long long* b) {
     asm volatile("mbarrier.arrive.shared::cta.b64 _, [%0];" ::"r"(su(b)) : "memory");
 }
 __device__ __forceinline__ void mb_expect(unsigned long long* b, unsigned bytes) {
+#if __CUDA_ARCH__ >= 900
     asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(su(b)), "r"(bytes) : "memory");
+#else
+    (void) b; (void) bytes;
+#endif
 }
 __device__ __forceinline__ void tma2d(void* dst, const TmaDesc* map, int k, int row, unsigned long long* bar) {
+#if __CUDA_ARCH__ >= 900
     asm volatile("cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
                  ::"r"(su(dst)), "l"(map), "r"(k), "r"(row), "r"(su(bar)) : "memory");
+#else
+    (void) dst; (void) map; (void) k; (void) row; (void) bar;
+#endif
 }
 // the TMA 128-byte swizzle of a [rows][128] tile
 __device__ __forceinline__ int sw(int row, int byte) { return row * BK + (byte ^ ((row & 7) << 4)); }
