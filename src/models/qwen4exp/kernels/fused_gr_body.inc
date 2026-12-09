@@ -665,10 +665,22 @@ void fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, voi
     for (int t = 0; t < n_tok; ++t) {
         m.a[t] = a[t];
         const FusedGrArgs& x = a[t];
-        if (!x.R || !x.w_norm || !x.w_down || !x.w_up || !x.lo || !x.rs || !x.mixed || (x.w_inject && !x.inject_out) ||
-            (x.apply && (!x.bo_prev || !x.inj_prev || !x.R_out)) || x.w_down != a[0].w_down || x.w_up != a[0].w_up ||
-            x.w_inject != a[0].w_inject || x.w_norm != a[0].w_norm) {
-            basalt::log::error("basalt", "fused_gr_read_multi: invalid arguments for token %d", t);
+        const char* bad = !x.R ? "R"
+                       : !x.w_norm ? "w_norm"
+                       : !x.w_down ? "w_down"
+                       : !x.w_up ? "w_up"
+                       : !x.lo ? "lo"
+                       : !x.rs ? "rs"
+                       : !x.mixed ? "mixed"
+                       : (x.w_inject && !x.inject_out) ? "inject_out"
+                       : (x.apply && (!x.bo_prev || !x.inj_prev || !x.R_out)) ? "apply chain"
+                       : x.w_down != a[0].w_down ? "w_down across tokens"
+                       : x.w_up != a[0].w_up ? "w_up across tokens"
+                       : x.w_inject != a[0].w_inject ? "w_inject across tokens"
+                       : x.w_norm != a[0].w_norm ? "w_norm across tokens"
+                       : nullptr;
+        if (bad) {
+            basalt::log::error("basalt", "fused_gr_read_multi: invalid arguments for token %d (%s)", t, bad);
             std::exit(1);
         }
     }
