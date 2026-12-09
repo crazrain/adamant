@@ -30,6 +30,7 @@ void SuffixDrafter::reset() {
     for (const uint32_t d : dirty_) (d & kLongBit ? long_ : table_)[d & ~kLongBit] = Slot{};   // only what was filled
     dirty_.clear();
     last_match_ = 0;
+    floor_ = (size_t) -1;
 }
 
 uint64_t SuffixDrafter::key_at(size_t end) const {
@@ -96,10 +97,12 @@ int SuffixDrafter::propose(int max_k, int32_t* out) {
         }
     }
     if (best_len < min_match_) return 0;
-    last_match_ = best_len;
     int k = 0;
-    // The continuation may run into the current suffix (periodic text); reading history up to `cur` is valid.
-    for (size_t q = best_end + 1; q <= cur && k < max_k; ++q) out[k++] = hist_[q];
+    // The continuation stops at the floor: the tokens committed since the request began are the reply's own text,
+    // and proposing them back is how a quoted stretch feeds itself.
+    for (size_t q = best_end + 1; q < floor_ && q <= cur && k < max_k; ++q) out[k++] = hist_[q];
+    if (k == 0) return 0;
+    last_match_ = best_len;
     return k;
 }
 

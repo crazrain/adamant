@@ -88,6 +88,27 @@ void unit_tests() {
         check(n == 2 && out[0] == 100 && out[1] == 101, "longest match preferred over most recent");
         check(d.last_match() == 5, "longest match length 5");
     }
+    {   // the floor caps the continuation: the commits are never proposed back
+        SuffixDrafter d;
+        const std::vector<int32_t> doc = {10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20};
+        d.append(doc.data(), doc.size());
+        d.set_floor(doc.size());
+        const int32_t again[] = {15, 16, 17, 18};
+        d.append(again, 4);
+        int32_t out[8];
+        const int n = d.propose(5, out);
+        check(n == 2 && out[0] == 19 && out[1] == 20, "floor caps the continuation before the commits");
+    }
+    {   // a source whose continuation is all committed: nothing proposed
+        SuffixDrafter d;
+        const std::vector<int32_t> doc = {1, 2, 3, 4};
+        d.append(doc.data(), doc.size());
+        d.set_floor(doc.size());
+        const int32_t tail[] = {5, 6, 5, 6, 5, 6};
+        d.append(tail, 6);
+        int32_t out[4];
+        check(d.propose(4, out) == 0, "a source inside the commits proposes nothing");
+    }
     {   // a match shorter than min_match is ignored (only a bigram in common)
         SuffixDrafter d(4);
         const std::vector<int32_t> doc = {1, 2, 3, 9, 5, 2, 3};
