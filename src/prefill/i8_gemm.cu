@@ -186,7 +186,9 @@ __global__ void __launch_bounds__(C::NT, 1) gemm_kernel(const __grid_constant__ 
     }
     __syncthreads();
     if (threadIdx.x < 32) {
-        if (threadIdx.x == 0) {
+        const int lane = threadIdx.x;
+#if __CUDA_ARCH__ >= 900
+        if (lane == 0) {
             int n = 0;   // the stages issued so far: the ring's slot and phase run on across pieces
             for_pieces([&](const Piece& pc) {
                 for (int kt = 0; kt < pc.kn; ++kt, ++n) {
@@ -198,6 +200,39 @@ __global__ void __launch_bounds__(C::NT, 1) gemm_kernel(const __grid_constant__ 
                 }
             });
         }
+#else
+        // Ada: no bulk tensor copies; the warp moves the two tiles with cp.async, one 16-byte piece per lane step
+        const int64_t kld = (int64_t) p.k_tiles * BK;
+        const unsigned char* ab = (const unsigned char*) p.tm[0].w[0];
+        int n = 0;
+        for_pieces([&](const Piece& pc) {
+            const unsigned char* wb = (const unsigned char*) p.tm[1 + pc.si].w[0];
+            const int32_t* ids = p.seg[pc.si].ids;
+            for (int kt = 0; kt < pc.kn; ++kt, ++n) {
+                const int st = n % C::ST;
+                mb_wait(empty + st, 1u ^ ((n / C::ST) & 1u));
+                for (int r = lane; r < C::BT; r += 32) {
+                    const unsigned char* src = ab + (int64_t)(pc.tok0 + r) * kld + (pc.kt0 + kt) * BK;
+                    unsigned char* row = act + st * C::BT * BK + r * BK;
+                    for (int b = 0; b < BK; b += 16)
+                        asm volatile("cp.async.ca.shared.global [%0], [%1], 16;"
+                                     ::"r"(su(row + (b ^ ((r & 7) << 4)))), "l"(src + b) : "memory");
+                }
+                for (int r = lane; r < C::BR; r += 32) {
+                    const int64_t wrow = ids ? ids[pc.row0 + r] : pc.row0 + r;
+                    const unsigned char* src = wb + wrow * kld + (pc.kt0 + kt) * BK;
+                    unsigned char* row = wt + st * C::BR * BK + r * BK;
+                    for (int b = 0; b < BK; b += 16)
+                        asm volatile("cp.async.ca.shared.global [%0], [%1], 16;"
+                                     ::"r"(su(row + (b ^ ((r & 7) << 4)))), "l"(src + b) : "memory");
+                }
+                asm volatile("cp.async.commit_group;" ::: "memory");
+                asm volatile("cp.async.wait_group 0;" ::: "memory");
+                __syncwarp();
+                if (lane == 0) mb_arrive(full + st);
+            }
+        });
+#endif
         return;
     }
     const int tid = threadIdx.x - 32, lane = tid & 31, warp = tid >> 5, wtk = warp / C::WR, wrw = warp % C::WR;
@@ -497,10 +532,12 @@ void launch(const Segment* seg, int nseg, int64_t w_cols, const void* act, int64
     }
     Args p{};
     tmap(&p.tm[0], act, tokens, w_cols, C::BT);
+    p.tm[0].w[0] = (unsigned long long) (uintptr_t) act;   // the base rides in the descriptor for the cp.async path
     int tiles = 0;
     for (int i = 0; i < nseg; ++i) {
         const Segment& s = seg[i];
         tmap(&p.tm[1 + i], s.w, s.rows, w_cols, C::BR);
+        p.tm[1 + i].w[0] = (unsigned long long) (uintptr_t) s.w;
         p.seg[i] = {s.scales ? s.scales : plane_scales(const_cast<void*>(s.w), s.rows, w_cols), s.dst, s.ld_dst, (int) s.rows,
                     tiles, nullptr, p.part_ld};
         tiles += (int) ((s.rows + C::BR - 1) / C::BR);
