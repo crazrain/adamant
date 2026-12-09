@@ -105,15 +105,15 @@ std::string gpu_plan_json(const std::vector<GpuCard>& visible, const GpuChoice& 
 bool select_gpus(const std::string& text, const std::string& mode_text, const std::string& share_text, const char* label,
                  std::string& engine_value, std::vector<GpuCard>& used, std::string& err);
 
-}  // namespace basalt::program
-
 /// One expert tier's room: what it holds today and what it can still take.
 struct TierRoom {
-    uint64_t used = 0;      ///< bytes the tier's experts hold
-    uint64_t room = 0;      ///< bytes the tier can still take
+    uint64_t bytes = 0;     ///< the tier's room in bytes
+    double gbps = 0;        ///< its memory bandwidth
 };
 
 /// The card each expert's bytes go to: the least loaded tier that fits, one closed out as it fills.
 std::vector<int> spread_experts(const std::vector<uint64_t>& bytes, const std::vector<TierRoom>& tiers);
 /// The tiers `spread_experts` named, in tier order.
 std::vector<size_t> tiers_holding(const std::vector<uint64_t>& bytes, const std::vector<TierRoom>& tiers);
+
+}  // namespace basalt::program
