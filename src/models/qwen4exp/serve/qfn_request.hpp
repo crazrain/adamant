@@ -79,12 +79,12 @@ public:
     void observe_policy(bool from_sfx, int T, int a, int sfx_match, Clock::time_point round0) {
         runtime_.policy->observe(from_sfx, T, a, sfx_match,
                                  std::chrono::duration<double, std::milli>(Clock::now() - round0).count());
-        // Degenerate-repetition guard: a runaway repeats itself, so every window is accepted whole (a == T-1).
+        // Degenerate-repetition guard: a runaway repeats itself, so every window is accepted whole (a == T-1) or fully (a == T).
         // Count the streak; past a floor of generated tokens a long streak stops the reply.  Normal replies end
         // before the floor, so the guard never touches them.
         const int64_t run = runtime_.o.degenerate_run, min = runtime_.o.degenerate_min;
         if (run > 0 && min > 0) {
-            degen_run = (a == T - 1 && T >= 4) ? degen_run + 1 : 0;
+            degen_run = ((a == T - 1 || a == T) && T >= 4) ? degen_run + 1 : 0;
             if (degen_run >= run && produced_n > min && !degen_stop) {
                 degen_stop = true;
                 basalt::log::info("basalt serve", "degenerate repetition guard: stopped at %lld tokens (%lld whole windows)",
