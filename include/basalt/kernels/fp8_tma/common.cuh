@@ -183,6 +183,7 @@ __device__ __forceinline__ void cta_mbarrier_init(std::uint64_t* barrier, std::u
 
 __device__ __forceinline__ void cta_mbarrier_wait(std::uint64_t* barrier, std::uint32_t phase) {
     constexpr std::uint32_t kSuspendTicks = 0x989680;
+#if __CUDA_ARCH__ >= 900
     asm volatile("{\n"
                  ".reg .pred done;\n"
                  "wait_loop_%=: \n"
@@ -194,6 +195,20 @@ __device__ __forceinline__ void cta_mbarrier_wait(std::uint64_t* barrier, std::u
                  :
                  : "r"(smem_addr(barrier)), "r"(phase), "r"(kSuspendTicks)
                  : "memory");
+#else
+    // Ada's mbarrier has no parity wait: spin on the plain try_wait
+    asm volatile("{\n"
+                 ".reg .pred done;\n"
+                 "wait_loop_%=: \n"
+                 "mbarrier.try_wait.shared::cta.b64 done, [%0], %1;\n"
+                 "@done bra wait_done_%=;\n"
+                 "bra wait_loop_%=;\n"
+                 "wait_done_%=: \n"
+                 "}\n"
+                 :
+                 : "r"(smem_addr(barrier)), "r"(phase)
+                 : "memory");
+#endif
 }
 
 __device__ __forceinline__ void cta_mbarrier_arrive(std::uint64_t* barrier) {
