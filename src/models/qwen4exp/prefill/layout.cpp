@@ -99,8 +99,8 @@ uint64_t hc_set_bytes(size_t T) {
 uint64_t qsa_set_bytes(size_t T, int64_t cap, int64_t max_blocks, int64_t sel_batch, int64_t attn_batch,
                        const basalt::kernels::QsaShapes& s) {
     Alloc a; a.count_only = true; bool ok = true;
-    a.take<float>(T * 512, ok); a.take<float>(T * 512, ok); a.take<float>(T * 12288, ok); a.take<float>(T * ZV, ok);
-    a.take<float>(T * 128, ok); a.take<float>(T * 512, ok); a.take<float>(T * ZV, ok); a.take<uint16_t>(T * ZV, ok);
+    a.take<float>(T * 512, ok); a.take<float>(T * 512, ok); a.take<float>(T * (2 * ZV), ok); a.take<float>(T * ZV, ok);
+    a.take<float>(T * IDXD, ok); a.take<float>(T * IDXQ, ok); a.take<float>(T * ZV, ok); a.take<uint16_t>(T * ZV, ok);
     a.take<int32_t>(T * (size_t) cap, ok);
     a.take<float>((size_t) sel_batch * (size_t) max_blocks, ok);
     a.take<float>((size_t) attn_batch * basalt::kernels::qsa_decode_attn_scratch_floats(cap, s), ok);
@@ -119,7 +119,7 @@ const MmqPlan& mmq_plan() {
             const int ut = lay.native ? lay.fmt[(size_t) l].up_type : 42;
             // a tile on every GPU for these shapes (gate+up: 2 * FF rows, or FF each when their types differ; down: N
             // rows), else the FP16 path
-            if (!mmq::fits(gt, ut == gt ? 2 * FF : FF) || !mmq::fits(ut, FF) || !mmq::fits(dt, N)) {
+            if (!mmq::fits(gt, ut == gt ? FF * 2 : FF) || !mmq::fits(ut, FF) || !mmq::fits(dt, N)) {
                 // Q6_K experts never take the FP16 path: a build without their MMQ instance refuses the pack
                 if (gt == 14 || dt == 14) {
                     basalt::log::error("basalt", "prefill: layer %lld has Q6_K experts and no MMQ kernel takes them", (long long) l);
@@ -145,16 +145,18 @@ float* grp_scales(uint8_t* grp_d) { return (float*) (grp_d + MMQ_GROUP * mmq_pla
 // MMQ in the same buffers, so each keeps MMQ's size for stream_all_min() - 1 tokens.  `src`: the layout streams experts
 // (Prefill::init got an ExpertSource; without one no chunk takes the streamed walk, so no chunk is fused).
 bool fused_layout(size_t T, bool src) {
-    return src && fused_ring() && mmq_plan().any && ring_slots(T) > STAGE && (int64_t) T >= stream_all_min();
+    // the fused int8 expert kernels are built for Flash-Next's expert width
+    return basalt::models::qwen4exp::shape_is_flash() && src && fused_ring() && mmq_plan().any &&
+           ring_slots(T) > STAGE && (int64_t) T >= stream_all_min();
 }
 // The MoE buffers MMQ and the fused path share: GU and H in floats, Xq and Hq in bytes.  Without `fused` (the
 // default): MMQ's, for T tokens.
 struct MoeBufs { size_t gu, h, xq, hq; };
 MoeBufs moe_bufs(size_t T, int64_t n_expert, bool fused) {
-    if (!fused) return {T * K * 2 * FF, T * K * FF, mmq::q8_bytes((int64_t) (T * K), N),
+    if (!fused) return {T * K * (FF * 2), T * K * FF, mmq::q8_bytes((int64_t) (T * K), N),
                         mmq::q8_bytes((int64_t) (T * K), FF)};
     const size_t ts = (size_t) std::min<int64_t>((int64_t) T, stream_all_min() - 1);   // MMQ's last small chunk
-    return {std::max(ts * K * 2 * FF, (fused::group_bytes((int64_t) (T * K), (int) n_expert) + 3) / 4),
+    return {std::max(ts * K * (FF * 2), (fused::group_bytes((int64_t) (T * K), (int) n_expert) + 3) / 4),
             std::max(ts * K * FF, (fused::act_bytes((int64_t) (T * K), FF) + 3) / 4),
             std::max(mmq::q8_bytes((int64_t) (ts * K), N), fused::act_bytes((int64_t) T, N)),
             mmq::q8_bytes((int64_t) (ts * K), FF)};
@@ -222,8 +224,8 @@ bool Prefill::carve(size_t T, void* alloc) {
         m.y = a.take<float>(T * ZV, ok); m.y_h = a.take<uint16_t>(T * ZV, ok);
         Alloc b;
         b.base = base; b.cap = region; b.owned = &m.owned;
-        m.Kc = b.take<float>(T * 512, ok); m.Vc = b.take<float>(T * 512, ok); m.Qf = b.take<float>(T * 12288, ok);
-        m.q = b.take<float>(T * ZV, ok); m.idx_raw = b.take<float>(T * 128, ok); m.q_idx = b.take<float>(T * 512, ok);
+        m.Kc = b.take<float>(T * 512, ok); m.Vc = b.take<float>(T * 512, ok); m.Qf = b.take<float>(T * (2 * ZV), ok);
+        m.q = b.take<float>(T * ZV, ok); m.idx_raw = b.take<float>(T * IDXD, ok); m.q_idx = b.take<float>(T * IDXQ, ok);
         m.attn = b.take<float>(T * ZV, ok); m.attn_h = b.take<uint16_t>(T * ZV, ok);
         m.sel_ids = b.take<int32_t>(T * (size_t) m.cap, ok);
         m.sel_scores = b.take<float>((size_t) m.sel_batch * (size_t) m.max_blocks, ok);
@@ -246,7 +248,7 @@ bool Prefill::carve(size_t T, void* alloc) {
         }
         if (base == nullptr) ok = false;
     }
-    for (int i = 0; i < DQ; ++i) { m.dq_gu[i] = o.take<uint16_t>(2 * FF * N, ok); m.dq_d[i] = o.take<uint16_t>(N * FF, ok); }
+    for (int i = 0; i < DQ; ++i) { m.dq_gu[i] = o.take<uint16_t>((size_t) (FF * 2) * (size_t) N, ok); m.dq_d[i] = o.take<uint16_t>((size_t) N * (size_t) FF, ok); }
     if (mmq_plan().any) {
         const MmqPlan& mp = mmq_plan();
         m.bounds_dev = o.take<int32_t>((size_t) (2 * (m.g->n_expert + m.g->n_expert / MMQ_GROUP + 2)), ok);
@@ -307,6 +309,7 @@ double Prefill::pinned_share() { return g_pinned_share; }
 namespace { constexpr uint64_t kSizingSlack = 8u << 20; }   // alignment slack of a borrowed region
 
 uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::SessionState& ss, int64_t chunk) {
+    sync_dims(g);
     // the same allocation sequence as `init`, counted
     sync_dims(g);
     const size_t T = (size_t) chunk;
@@ -328,7 +331,7 @@ uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::Session
     o.take<uint8_t>((size_t) std::max({gdn_set_bytes(T), qsa_set_bytes(T, cap, max_blocks, 256, 32, s),
                                        moe_set_bytes(T, g.n_expert, fused_layout(T, true)),
                                        hc_set_bytes(T)}), ok);
-    for (int i = 0; i < DQ; ++i) { o.take<uint16_t>(2 * FF * N, ok); o.take<uint16_t>(N * FF, ok); }
+    for (int i = 0; i < DQ; ++i) { o.take<uint16_t>((size_t) (FF * 2) * (size_t) N, ok); o.take<uint16_t>((size_t) N * (size_t) FF, ok); }
     if (mmq_plan().any) {
         const MmqPlan& mp = mmq_plan();
         o.take<int32_t>(T * K, ok);
@@ -349,6 +352,7 @@ bool Prefill::layout_fits(const core::ModelGeometry& g, core::SessionState& ss, 
     sync_dims(g);
     Prefill p;
     Impl& m = *p.impl_;
+    sync_dims(g);
     m.g = &g;
     m.ss = &ss;
     m.src = with_source ? reinterpret_cast<core::ExpertSource*>(alignof(std::max_align_t)) : nullptr;   // only tested for null

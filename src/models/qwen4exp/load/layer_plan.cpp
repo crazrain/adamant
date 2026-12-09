@@ -191,7 +191,7 @@ int layer_plan(Context& context) {
     // One GPU: the hyper-connection down/up matrices are held only as 8-bit copies - the arena leaves their bf16 form
     // out and they are staged, copied and dropped right after the load
     std::set<std::string> hc8_names;
-    if (basalt::kernels::hc8_only() && !basalt::core::hc_fp8_loaded() && !multi_gpu && !*context.split_same) {
+    if (basalt::kernels::hc8_only() && !multi_gpu) {
         for_each_index_name(pack_files.index, [&](const std::string& n) {
             const bool blk = n.rfind("blk.", 0) == 0 &&
                              (n.ends_with(".hc_attn_down.weight") || n.ends_with(".hc_attn_up.weight") ||

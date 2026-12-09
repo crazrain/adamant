@@ -33,10 +33,6 @@ public:
     /// Write up to `max_k` proposed next tokens to `out`; returns how many (0 = no match of at least min_match).
     int propose(int max_k, int32_t* out);
 
-    /// Cap the proposal's continuation at `f` (the history size when the request began): the tokens committed since
-    /// then are the reply's own text, and proposing them back is how a quoted stretch feeds itself.
-    void set_floor(size_t f) { floor_ = f; }
-
     /// Length of the match behind the last proposal (0 if none).
     int last_match() const { return last_match_; }
     size_t size() const { return hist_.size(); }
@@ -59,7 +55,6 @@ private:
     std::vector<uint32_t> dirty_;   // the slots in use (long table flagged), so a reset clears only those
     size_t mask_ = 0;
     int last_match_ = 0;
-    size_t floor_ = (size_t) -1;   // no cap until set
 };
 
 }  // namespace basalt::spec

@@ -96,9 +96,9 @@ bool Prefill::Run::Chunk::Experts::Group::compute_mmq(size_t j, const uint8_t* b
     cudaMemsetAsync(m.grp_gu + (size_t) ngx * mmq_gub, 0, MMQ_TAIL, m.cs);
     cudaMemsetAsync(m.grp_d + (size_t) ngx * mmq_db, 0, MMQ_TAIL, m.cs);
     mmq::Product gu;
-    gu.w = m.grp_gu; gu.type = mmq_gt; gu.w_rows = 2 * FF; gu.w_cols = N; gu.expert_bytes = mmq_gub;
+    gu.w = m.grp_gu; gu.type = mmq_gt; gu.w_rows = FF * 2; gu.w_cols = N; gu.expert_bytes = mmq_gub;
     gu.n = ngx; gu.xq = m.Xq; gu.bounds = m.bounds_dev + j0; gu.ids = nullptr;
-    gu.total_rows = T * K; gu.max_rows = maxr; gu.dst = m.GU; gu.ld_dst = 2 * FF;
+    gu.total_rows = T * K; gu.max_rows = maxr; gu.dst = m.GU; gu.ld_dst = FF * 2;
     if (mmq_ut != mmq_gt) {   // gate rows and up rows of two types: a product each, into the two halves of GU
         gu.w_rows = FF;
         m.mmq_ctx->run(gu, m.cs);
@@ -106,7 +106,7 @@ bool Prefill::Run::Chunk::Experts::Group::compute_mmq(size_t j, const uint8_t* b
     }
     m.mmq_ctx->run(gu, m.cs);
     const bool scaled = lay.native && lay.fmt[(size_t) l].tail != 0;
-    mmq::swiglu(m.GU + r0 * 2 * FF, m.H + r0 * FF, nr, FF, !lay.native, m.cs,
+    mmq::swiglu(m.GU + r0 * (FF * 2), m.H + r0 * FF, nr, FF, !lay.native, m.cs,
                 scaled ? grp_scales(m.grp_d) : nullptr,
                 m.bounds_dev + n + 1 + g * (MMQ_GROUP + 1), ngx);
     mmq::quantize(m.H + r0 * FF, nullptr, m.Hq, mmq_dt, FF, FF, nr, m.cs);

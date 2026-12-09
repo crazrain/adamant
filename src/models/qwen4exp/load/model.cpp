@@ -12,13 +12,7 @@ int model(Context& context) {
     auto& rope_cfg = *context.rope_cfg;
     auto& err = *context.err;
 
-    basalt::core::ModelGeometry g;   // the model file's metadata sets it here, and the shape the kernels run on is picked from it
-    {
-        const basalt::GgufFile pack_meta(o.native_shards.front());
-        const std::string refused = geometry_from_meta(pack_meta, g);
-        if (!refused.empty()) return fatal_start_error(o.model + ": " + refused);
-        select_shape(g);
-    }
+    auto& g = *context.g;
     int64_t K = g.n_expert_used;
     // THE ROPE CONFIG RESOLVES HERE, BEFORE ANY WEIGHT MOVES - the CLI and the model file have both spoken,
     // and `session_init` below builds the rope table from it and captures the kernels reading its constants
@@ -201,7 +195,6 @@ int model(Context& context) {
     std::vector<std::pair<int32_t, int32_t>> profile_loaded;
     if (!o.expert_profile_save.empty()) profile_loaded = profile;
 
-    *context.g = g;
     context.K = &K;
     context.skip = &skip;
     context.profile = &profile;
