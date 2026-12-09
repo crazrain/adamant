@@ -190,3 +190,8 @@ inline bool cpu_has_avx512_bf16() {
 }
 
 }  // namespace basalt::platform
+
+namespace basalt::platform {
+/// Vector assignment through members rather than through a move: the x64 codegen's choice for wide structs.
+inline constexpr bool kPreferMemberwiseVectorAssignment = true;
+}  // namespace basalt::platform
