@@ -196,7 +196,7 @@ __device__ __forceinline__ void cta_mbarrier_wait(std::uint64_t* barrier, std::u
                  : "r"(smem_addr(barrier)), "r"(phase), "r"(kSuspendTicks)
                  : "memory");
 #else
-    // Ada's mbarrier has no parity wait: spin on the plain try_wait
+    // Ada's mbarrier has no parity wait: spin on the plain try_wait (address, suspend ticks)
     asm volatile("{\n"
                  ".reg .pred done;\n"
                  "wait_loop_%=: \n"
@@ -206,7 +206,7 @@ __device__ __forceinline__ void cta_mbarrier_wait(std::uint64_t* barrier, std::u
                  "wait_done_%=: \n"
                  "}\n"
                  :
-                 : "r"(smem_addr(barrier)), "r"(phase)
+                 : "r"(smem_addr(barrier)), "r"(kSuspendTicks)
                  : "memory");
 #endif
 }
