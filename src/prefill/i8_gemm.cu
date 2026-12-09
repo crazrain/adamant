@@ -199,7 +199,11 @@ __global__ void __launch_bounds__(C::NT, 1) gemm_kernel(const __grid_constant__ 
             mb_init(full + s, 1);
             mb_init(empty + s, C::WT * C::WR);
         }
-        asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+#if __CUDA_ARCH__ >= 900
+            asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+#else
+            asm volatile("fence.mbarrier_init.release.cta;" ::: "memory");
+#endif
     }
     __syncthreads();
     if (threadIdx.x < 32) {
@@ -287,7 +291,9 @@ __global__ void __launch_bounds__(C::NT, 1) gemm_kernel(const __grid_constant__ 
                                bf[slot][mr][1]);
             }
             // the stage's reads (generic proxy) are ordered before the producer's async-proxy refill
+#if __CUDA_ARCH__ >= 900
             asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
+#endif
             // release once every lane of the warp has finished its shared reads
             __syncwarp();
             if (lane == 0) mb_arrive(empty + st);
