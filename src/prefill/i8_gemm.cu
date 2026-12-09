@@ -202,7 +202,7 @@ __global__ void __launch_bounds__(C::NT, 1) gemm_kernel(const __grid_constant__ 
 #if __CUDA_ARCH__ >= 900
             asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
 #else
-            asm volatile("fence.mbarrier_init.acq_rel.cta;" ::: "memory");
+            asm volatile("fence.acq_rel.cta;" ::: "memory");
 #endif
     }
     __syncthreads();
