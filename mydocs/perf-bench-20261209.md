@@ -131,6 +131,35 @@ verify 9.20 + draft 1.95 — shape@r6000(11.34, 2.09, 19.79)과 같거나 낫다
 프리필 +2.6/+3.5/+3.6%, 디코드 −2.7/−2.5%. shape@r10000 대비: 디코드 +4.6/+4.0%.
 **두 런 일치: 프리필 +3%, 디코드 187(shape@r6000 대비 −2.5~−2.7%).** run1의 184는 콜드 얼굴.
 
+## Updated MTP 팩 (태그 `20261209-mtp1207`, r_0008–r_0039)
+
+조건: floorb 절과 동일(엔진 `bin\basalt.floor.exe`, config `qwen4-35b-a3b-nvfp4-r6000.config`,
+reserve 6000) + 팩만 교체: `models\Qwen4-35B-A3B-NVFP4.basalt`(HF jesdga Qwen4-35B-A3B-Basalt,
+updated MTP weights). 서빙 부트 1–2는 첫 요청에서 죽었다(`fused_gr_read_multi: invalid
+arguments for token 0`), 부트 3이 conversation cache를 복원하고 살아남 — 벤치 전수(워밍업 포함)
+는 부트 3, warm cache. `conditional draft graph failed (mtp: bf16_gemv_fp32_mmvf: null or
+misaligned pointer)` 경고는 모든 부트.
+
+| 항목 | t/s (min–max) | floorb2 | Δ |
+|---|---|---|---|
+| prefill 4k | 4,566 (3,750–6,335) | 6,407 | −28.7% |
+| prefill 16k | 5,931 (4,108–5,939) | 6,526 | −9.1% |
+| prefill 32k | 6,270 (5,631–6,303) | 6,496 | −3.5% |
+| chat decode (56t→512t) | 168.9 (168.0–169.7) | 187.3 | **−9.8%** |
+| agent decode (34,180t→512t) | 171.8 (170.1–172.2) | 187.4 | **−8.3%** |
+
+창 면(engine.log): 11.46 ms/창(11.16), acceptance 1274/1789 = 71.2%(82/80%), hit 0.90–0.993.
+
+**판정: 디코드 −9~10%, 프리필도 함께 하락.** 초안 그래프 캡처가 모든 부트에서 실패하고
+스텝당 그래프 폴백으로 돌기 때문에 라운드당 런처 오버헤드가 디코드에 앉은 얼굴로 읽는다.
+콜드 캐시 첫 요청은 토큰 0에서 죽는다(벤치 중엔 warm cache라 전 런 `finish` 정상이나,
+캐시 비운 뒤 첫 요청은 위험). updated MTP 팩의 초안 섹션(fp8 hc 행, Q8_0 헤드)을 엔진의
+12-04 이전 접근자가 읽는다: `bf16()` 액세서와 게이트 없는 행 매핑. 상류 수정 후보:
+`57b47a912`(12-04, 평면 없는 폭에서 Q8_0 행 복사), `5abfeee75`(12-05, hc FP8 로드 스테이징),
+`45d6c0dca`(12-08, 초안 hc FP8 행 읽기). 체리픽 후 재측정 후보.
+- prefill 4k 중앙값은 run3 4,566에 끌림(run2 6,335): 4k만 보면 floorb2 범위 안.
+- agent decode run2 wall 29.96s(주변 8–10s): 벤치 중 들어온 트래픽 자국, 디코드 t/s는 정상.
+
 ## 각주
 - 워밍업 `r_0012`의 `reasoning_tokens: 4` — 스크립트대로 워밍업이라 폐기, 유효 런 전수 0.
 - prefill 4k `r_0017` = 4,632: 콜드 수렴(12-08 shape 4k와 동일 패턴). 중앙값 6,245는 run2–3(6,283/6,245)에 수렴.
