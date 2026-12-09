@@ -1011,7 +1011,7 @@ void launch_encoded(const Read& r, Mode mode, Scratch s, cudaStream_t stream) {
         FP8_TMA_CUDA_CHECK(cudaGetLastError());
         return;
     }
-    if (m <= 128) {
+    if (m <= 128 || !fp8_tma_supported()) {
         using Thin = Fp8ScheduleInstance<Fp8A8MmaSchedule<16, 32, 128, 1, 2, 2, 4, Cache::cg, Cache::ca,
                                                           Fp8MmaFragmentPipeline::PingPong, Fp8MmaRaster::TokenFast>,
                                          G::kRank>;
@@ -1029,6 +1029,10 @@ void hc_fp8_mix_register(const void* w, const std::uint8_t* codes, const std::ui
     scratch_base(true);
     std::lock_guard<std::mutex> lock(g_mu);
     g_copies[w] = Fp8Copy{codes, scales};
+}
+
+bool hc_fp8_mix_supported() {
+    return fp8_tma_supported();
 }
 
 bool hc_fp8_mix_has(const void* w) {

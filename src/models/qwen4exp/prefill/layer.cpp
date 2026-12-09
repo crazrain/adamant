@@ -1,4 +1,5 @@
 #include "basalt/kernels/fp8_gemm.hpp"
+#include "basalt/models/qwen4exp/kernels/hc_fp8_mix.hpp"
 #include "run.hpp"
 #include "basalt/models/qwen4exp/prefill/prefill.hpp"
 #include "basalt/models/qwen4exp/decode/mtp.hpp"
@@ -31,7 +32,7 @@ bool Prefill::Run::Chunk::layer(int64_t l) {
         if (!wn || !wd || !wu || !wi) return false;
         if (!hc_read_ok(wn, wi, si, err)) return false;
         // the 2048-wide shape's matrices are the pack's FP8 rows (their only form), the others' the int8 copies
-        const bool f8 = wd->fp8_scales != nullptr;
+        const bool f8 = wd->fp8_scales != nullptr && basalt::kernels::hc_fp8_mix_supported();
         if (f8 != (wu->fp8_scales != nullptr) || (!f8 && (wd->i8 == nullptr || wu->i8 == nullptr))) {
             err = "prefill: " + v.name(sd.c_str()) + " and " + v.name(su.c_str()) +
                   " have neither both FP8 rows (hc_fp8) nor both int8 copies (dense_i8)";

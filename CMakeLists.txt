@@ -287,7 +287,7 @@ target_link_libraries(kernels PUBLIC core artifact)
 # NInfer's row-scaled E4M3 W8A8 GEMM (the block-scaled FP8 mma needs the a-variant of the architecture); its device
 # templates are include/basalt/kernels/fp8_tma/*.cuh
 add_library(fp8_tma STATIC src/kernels/cuda/fp8_gemm.cu)
-set_target_properties(fp8_tma PROPERTIES CUDA_ARCHITECTURES 89a)
+set_target_properties(fp8_tma PROPERTIES CUDA_ARCHITECTURES ${CMAKE_CUDA_ARCHITECTURES})
 target_include_directories(fp8_tma PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fp8_tma PUBLIC ${_gpu_runtime_target})
 # the tensor-core prompt attention vs the FP32 kernel and FP64 (GPU, synthetic, no model); with

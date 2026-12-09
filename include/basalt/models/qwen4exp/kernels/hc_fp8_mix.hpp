@@ -17,6 +17,8 @@ namespace basalt::kernels {
 void hc_fp8_mix_register(const void* w, const std::uint8_t* codes, const std::uint16_t* scales);
 /// Whether `w` has a registered copy.
 bool hc_fp8_mix_has(const void* w);
+/// Whether the device can run the FP8 mix chain (tensor-map loads need compute capability 9 or newer).
+bool hc_fp8_mix_supported();
 /// Enqueue the read (a.T up to 512, a.n_embd 2048) on `stream`; false when w_down or w_up has no copy.
 bool hc_fp8_mix_read(const HcFusedArgs& a, void* stream);
 

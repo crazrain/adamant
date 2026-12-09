@@ -116,6 +116,11 @@ using Bulk = Fp8A8TmaMmaSchedule<128, 128, 128, 2, 4, 2, 1>;
 template <class Output>
 void gemm(const Fp8A8Gemm& g, Output out, cudaStream_t s) {
     const Fp8A8Operands p{g.x, g.x_scales, g.w, reinterpret_cast<const __nv_bfloat16*>(g.w_scales), g.rows, g.k, g.tokens};
+    if (!fp8_tma_supported()) {
+        // Ada: no tensor-map loads, the cp.async FP8 GEMM carries every token count
+        launch_fp8_a8_mma<Fp8A8T16R64K128>(p, out, LinearIdentityEpilogue{}, s);
+        return;
+    }
     if (g.tokens <= 32 || g.rows % 128 != 0)
         launch_fp8_a8_tma_mma<Thin>(p, out, LinearIdentityEpilogue{}, s);
     else if (g.tokens <= 256)
