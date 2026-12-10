@@ -98,9 +98,10 @@ __global__ void route(const float* __restrict__ logits, int32_t* __restrict__ id
     if (lane < 10) weights[lane] = selected * inverse_selected_sum;
 }
 // The residency-biased router: the weights are `route`'s, the selection ranks the resident experts' probabilities times
-// `boost`. One warp a token.
+// `boost`. One warp a token.  `logits` (the router kernel's output) is not __restrict__: nvcc may hoist a restrict
+// const pointer's loads (ld.global.nc) above pdl_wait.
 __launch_bounds__(32, 1)
-__global__ void route_prior(const float* __restrict__ logits, ResidentTabs held, float boost, int32_t* __restrict__ ids,
+__global__ void route_prior(const float* logits, ResidentTabs held, float boost, int32_t* __restrict__ ids,
                             float* __restrict__ weights, unsigned long long* counts) {
     pdl_wait();
     logits += (size_t) blockIdx.x * 512; ids += (size_t) blockIdx.x * 10; weights += (size_t) blockIdx.x * 10;

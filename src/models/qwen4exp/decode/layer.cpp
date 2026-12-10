@@ -1279,7 +1279,7 @@ bool block_layer_pre(const WeightTable& tables, const ModelGeometry& g, int64_t 
         // testable - so the shift is here.  The layout is ROW-FASTEST (`hist[row + NG_HIST*channel]`), so a row shift
         // is a STRIDED copy of NG_HIST-1 elements per channel and an append is a strided copy of one - not a flat
         // memmove, which would be the natural reading and would scramble the channels.
-        basalt::kernels::ple_history_advance(ple->hist, po.normalized, stream);
+        basalt::kernels::ple_history_advance(ple->hist, po.normalized, stream, (int) g.hc_dim());
         if (cudaPeekAtLastError() != cudaSuccess) {
             err = "block_layer_pre: the PLE history shift failed";
             return false;
@@ -1357,7 +1357,7 @@ bool ple_issue_token(const PleRun& p, std::string& err) {
 bool ple_finish_token(const PleRun& p, void* stream, std::string& err) {
     if (!p.ready()) { err = "ple_finish_token: the PLE run is not ready"; return false; }
     if (!p.table->collect(p.emb_host, err)) { err = "ple_finish_token: " + err; return false; }
-    if (cudaMemcpyAsync(p.emb_dev, p.emb_host, (size_t) basalt::kernels::NG_N_EMBD * sizeof(float),
+    if (cudaMemcpyAsync(p.emb_dev, p.emb_host, (size_t) p.w.n_embd * sizeof(float),
                         cudaMemcpyHostToDevice, (cudaStream_t) stream) != cudaSuccess) {
         err = "ple_finish_token: the row upload failed";
         return false;
@@ -1372,7 +1372,7 @@ bool ple_stage_token(const PleRun& p, void* stream, std::string& err) {
 
 uint64_t ple_run_scratch_bytes() {
     // Internal workspace followed by a disjoint normalized export used for the next history row.
-    return basalt::kernels::ple_block_scratch_bytes() + basalt::kernels::NG_HC_DIM * sizeof(float);
+    return basalt::kernels::ple_block_scratch_bytes() + basalt::kernels::ple_hc_dim() * sizeof(float);
 }
 
 bool block_layer_post(const WeightTable& tables, const ModelGeometry& g, int64_t layer, int64_t k,                      const MoEBuffers& mb, const BlockBuffers& bb, const float* parts, void* stream,                      std::string& err) {    const basalt::kernels::GrShapes gs{g.n_embd, g.hc, g.hc_lr};

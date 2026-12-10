@@ -195,7 +195,7 @@ bool QfnRequest::lend(int64_t tokens, std::string& e, int64_t chunk, int64_t hea
         }
         const basalt::core::OnDevice on(p.dev);
         if (beside && &p == &runtime_.pf_parts[0] && p.lent.empty()) {
-            if (runtime_.ba_job) { runtime_.ba_thr.join(); runtime_.ba_job = false; }   // no adaptive copy lands in a slot it moves
+            runtime_.ba_join();   // no adaptive copy lands in a slot it moves
             if (!runtime_.xq_drain()) { e = "an adaptive refill failed"; return false; }
             if (!runtime_.move_routed_below(first, "prompt loan", e, &again)) return false;
             any = true;

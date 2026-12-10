@@ -6,7 +6,8 @@
 namespace basalt::program::cli {
 
 void usage() {
-    basalt::log::raw("basalt serve --config FILE [--python PY] [server args...]\n"
+    basalt::log::raw("basalt serve [--profile NAME]\n"
+                 "basalt serve --config FILE [--python PY] [server args...]\n"
                  "basalt serve MODEL.basalt [--python PY] [server args...]\n"
                  "    runs the Python server (serve/) over this binary: the server reads its options and the engine flags\n"
                  "    from the config file and the command line (the model is the config's or MODEL.basalt, which stands\n"
@@ -112,6 +113,10 @@ void usage() {
                  "                       of the batched prompt path (default 64, 0 = off)\n"
                  "  --suffix-draft N     prompt lookup: draft from an earlier repeat of the last N+ tokens of context\n"
                  "                       when it pays (default 3; 0 = MTP only)\n"
+                 "  --degenerate-min N   stop a runaway reply: tokens to produce before the repetition guard arms\n"
+                 "                       (default 4096; 0 = off)\n"
+                 "  --degenerate-run N   stop a runaway reply: whole windows accepted in a row to trip the guard\n"
+                 "                       (default 64)\n"
                  "  --spec N             speculative decoding: verify windows of at most N tokens (the last accepted\n"
                  "                       token plus up to N-1 MTP drafts, sized per window by the drafts' joint chance\n"
                  "                       of acceptance against a threshold adapted per request); 0 or 1 = no\n"

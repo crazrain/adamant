@@ -39,6 +39,7 @@ Ampere 尚未经过验证。sm_86 构建可以编译；Ampere 硬件上仍未完
 | 原生 MMQ 专家 gather 与输出 map | 每个原生专家组在其暂存槽位就绪后，由一次分组 gather 处理；identity 行的目标由专家边界推出，而不再依赖每次运行生成的 iota 缓冲 | 权重字节与 MMQ 算术不变。分组/单专家一致性测试通过；IQ4_XS 定向 memcheck 与 racecheck 报告零错误与零危险。一次针对部署包的 memcheck 完成了 511 token 的 prefill 并到达 verify capture，之后超时、未给出 sanitizer 摘要；该项未完成。 |
 | 共享专家 gate/up MMVQ 成对启动 | 一次启动用相同的 Q8_1 输入处理两个同格式的 Q8_0 或 Q6_K 投影；每个输出使用现有精确布局的 MMVQ 行与归约代码 | CPU 参考与定向 GPU 一致性测试通过；最终二进制的部署包贪心检查在 3 个请求中共 900 token 通过。成对资格限制在 2–8 列、精确多列模式与共享 stream；其余调用仍走原启动方式。一次匹配的 450 W 开发 A/B 使用部署的 IQ4_XS pack，profile `c31d790a…`，7,461 个常驻槽位，CPU share 0.60，PCIe share 0.55，上下文 262144，int8 KV，spec 4，chunk 32768，seed 1：4096-token prefill 2777.34→2775.68 ms；decode 换算 152.396→153.537 ms，struct 232.277→234.923 ms，prose 152.182→152.530 ms；struct 验证窗口 17.197→17.003 ms，verify 14.096→13.905 ms（58.15→58.81 tokens/s）。这是一次包含若干小幅改动的开发配对；不能据此得出普遍加速。全模型 memcheck 未完成。因没有可用的 BF16 参考运行，BF16 质量对比尚未进行。 |
 | decode 的 CPU/PCIe 未命中划分（`ADAMANT_PCIE_BALANCE=1`） | 每层拟合把固定系数 1.85 改为线性池速率系数：从 30 GB/s 时的 1.85 到 12 GB/s 时的 0.8；取整后的 PCIe 份额上限从 0.60 提高到 0.95 | 调度改变哪些专家未命中在 CPU、哪些在 GPU 上运行。专家算术不变，但累加顺序与输出数值可能改变。BF16 质量验证与 Ada 性能测量尚未完成；不作质量或速度主张。 |
+| 控制台数字（`STATS` → XSLOT、XMAP、CONV、INFO cards=） | 服务器发出 `STATS` 后才写出的主机侧计数器，统计窗口已有的数字；decode 与专家路径计算的数值与之前相同 | 构造上逐位中性：不改变算术、格式或顺序。与移植前构建的贪心一致性检查已通过：256 个 token 完全相同（贪心，`--spec 4`，部署的 IQ3_XXS 包，profile `my-iq3xxs.bin`）；同一测试输入下 decode 127.65→123.97 tok/s，各一次 256-token 运行。 |
 
 ### 0.3.1 路径
 
@@ -85,3 +86,5 @@ prompt 切分保留了它基于权重元数据、独立于已移除的执行 API
 门槛尚未完成。kernel 一致性与内存、竞争、初始化、同步检查已在 sm_89 上通过；端到端质量
 结果与性能主张尚未确立。目前已取得的发展测量连同其功率上限与配置列在
 [README](../../../README.zh-CN.md#ada-上的实测)。
+
+把宽度写成编译期常量的提示阶段内核按每个内置形状各编译一份（Flash-Next、Qwen4-MoE、Qwen4-35B-A3B）。Flash-Next 那一份保持该形状原来的常量。提示阶段的路由使用模型包自己的 top-k（1 到 10）。融合的 int8 提示专家内核和 indexer 内核仍按 Flash-Next 的专家宽度和 indexer 宽度 128 编译；其他形状走 MMQ 或 FP16 专家路径，indexer 宽度不是 128 的模型包会被拒绝。decode 窗口里落到 CPU 的专家按布局里的隐藏维取行距，因此 2048 宽的 native 模型包仍落在自己的行上；Flash-Next 的 2560 宽行不变。Qwen4-35B-A3B 的注意力一致性测试覆盖 16 个查询头和两个 KV 头。在功率上限为 450 W 的 RTX 4090 上，2,200 个 token 测试中相对于 CPU 参考实现的最大绝对误差分别为 FP16 3.18e-6、INT8 0.00283 和 Q4_0 5.86e-6。这些数据仅覆盖注意力内核。转换 GGUF 时，`--dense-q8-0` 会将指定的 BF16 投影矩阵量化为 Q8_0。此模型包的端到端 PPL 和 KLD 尚待测量。

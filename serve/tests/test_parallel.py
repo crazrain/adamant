@@ -181,6 +181,8 @@ while True:
                 active[slot] = [toks[1:], max_new, 1]
             print(f"BADM {slot} {1 if cont else 0}", flush=True)
         continue
+    if line.startswith("STATS"):   # the console ask: the fake engine has no figures, but it must not error
+        continue
     if line:
         print("ERR unknown " + line[:20], flush=True)
         continue

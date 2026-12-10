@@ -590,6 +590,7 @@ int main(int argc, char** argv) {
     for (int gu : {16, 17, 18, 21, 22, 23, 29, 42, 10, 11, 12, 13, 14, 8})        // GU_FMTS
         for (int dt : {20, 23, 42, 7, 6, 8, 10, 11, 18}) check(gu, dt, 512, 256, s, rng);   // D_FMTS; 256-value blocks: n_ff % 256
     check(14, 8, 2560, 640, s, rng);                                    // Q6_K gate/up, a model's shape
+    check(8, 8, 2048, 512, s, rng);                                     // Q8_0 experts at 2048 x 512: a 256-expert pack's shape
     for (int gu : {22, 18, 23}) check(gu, 6, 2560, 640, s, rng);        // Q5_0 down at a model's shape
     for (int dt : {10, 11, 18, 22, 16, 17, 19}) check(19, dt, 5120, 2304, s, rng);   // 5120 x 2304 experts: IQ1_S gate/up, K-quant / i-quant down
     for (int gu : {16, 17, 18, 21, 22, 42}) check(gu, 10, 5120, 2304, s, rng);   // the gate/up pair kernel at 5120-value rows

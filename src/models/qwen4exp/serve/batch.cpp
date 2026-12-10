@@ -47,7 +47,7 @@ bool QfnRuntime::batch_step() {
             const int64_t backed = basalt::core::session_kv_cells(u), at = bs[(size_t) b].p;
             if (at + 2 * MR + 64 <= backed) continue;
             std::string ke;
-            if (!ov_active && ba_job) { ba_thr.join(); ba_job = false; }   // its copies land before the drain
+            if (!ov_active && ba_job) ba_join();   // its copies land before the drain
             if (kv_fit(u, at + kKvGrowCells, ke, !ov_active, at + 2 * MR + 64)) continue;
             if (!ke.empty() && kv_short) {   // the expert cache's floor: this slot's reply ends here
                 BSlot& sl = bs[(size_t) b];
@@ -193,16 +193,19 @@ bool QfnRuntime::batch_step() {
         const Clock::time_point ta = Clock::now();
         bool ok = true, acted = false;
         ++ba_win;
-        if (ba_job && ba_thr.finished()) { ba_thr.join(); ba_job = false; }
+        if (ba_job && ba_thr.finished()) ba_join();
         if (!ba_job) {
             if (xq_stage != 0) {
                 if (cudaEventQuery(adapt_ev) == cudaSuccess) {
                     const int was = xq_stage;
                     ok = xq_advance(true);
-                    if (ok && was == 1 && xq_stage == 2) {
-                        ba_thr.run([&] { ver.flush_post_launch(); });
-                        ba_job = true;
-                    }
+                    // the copies are taken here, on the windows' thread, so the next window's launch cannot reach
+                    // for them while the worker runs them
+                    if (ok && was == 1 && xq_stage == 2)
+                        if (std::function<void()> copies = ver.take_post_launch()) {
+                            ba_thr.run(std::move(copies));
+                            ba_job = true;
+                        }
                     acted = true;
                 }
             } else if (ba_win % o.adapt_every == 0) {
@@ -233,6 +236,7 @@ bool QfnRuntime::batch_step() {
         bt_miss0 = drive.d.multi_misses; bt_hits0 = drive.d.cache_hits; bt_pcie0 = drive.d.pcie_experts;
     }
     const Clock::time_point w0 = Clock::now();
+    stats_lookups_begin();
     if (!ver.run_slot_segs(rows, lens, S, tok, pos, win_pool_fn, win_pool_user, outb, err) || drive.d.failed) {
         std::printf("ERR %s\n", drive.d.failed && drive.d.fail ? drive.d.fail : err.c_str());
         return false;
@@ -319,6 +323,8 @@ bool QfnRuntime::batch_step() {
             bt_dr_acc += a;
             p0s[sg] = sl.p;
         }
+        ++sl.windows;
+        stats_window(b, real ? lens[sg] - 1 : 0, real ? k - 1 : 0, k);
         if (bdigest) {
             uint64_t part[10] = {};
             slot_digest(b, sl.p + k, part);
@@ -340,6 +346,7 @@ bool QfnRuntime::batch_step() {
         }
     }
     std::fflush(stdout);
+    stats_lookups_end();
     const Clock::time_point w3 = Clock::now();
     bt_emit += msd(w2, w3);
     if (real) {
@@ -438,7 +445,7 @@ int QfnRuntime::init_batch() {
     // the real MTP drafts in the batch windows (a draft K/V per slot); the scripted test drive keeps its own
     batch_spec = mtp_on && mtp.main_store() > 0 && o.batch > 0;
     S_all = S;
-    bpolicy.emplace(S);   // the lookup-or-MTP choice, costs per row
+    bpolicy.emplace(S, 0.03, false);   // the lookup-or-MTP choice, costs per row
     bt_draft = 0;
     bt_draft_last = 0;
     bt_slotwin = 0;

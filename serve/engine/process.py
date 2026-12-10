@@ -33,6 +33,7 @@ from pathlib import Path
 from serve.api.grammar import REQUEST_KEY as GRAMMAR_KEY, engine_key as grammar_key
 from serve.api.logit_bias import REQUEST_KEY as BIAS_KEY, engine_key as bias_key
 from serve.engine import lifeline, suspend
+from serve.engine.console import ConsoleLines
 from serve.engine.flags import flag_value
 from serve.engine.errors import EngineDied, EngineError, EngineSilent, EngineStartError, EngineStuck
 from serve.engine.slots import AdmissionQueue
@@ -82,12 +83,26 @@ def echo_requests(log_path: str, offset: int) -> None:
                                                  m["tg"]), flush=True)
 
 
+def conversation_facts(line: str) -> dict:
+    """The facts of a `CONV` line (`CONV parked=N bytes=N evictions=N[ restored=N restored_ms=X]`): the cache's figures
+    after a park or, with restored and restored_ms, after a restore."""
+    facts = {}
+    for kv in line.split()[1:]:
+        k, _, v = kv.partition("=")
+        try:
+            facts[k] = float(v) if k.endswith("_ms") else int(v)
+        except ValueError:
+            pass
+    return facts
+
+
 def engine_line(line: str) -> str:
     """Drop the `\r` a text-mode stream puts before a line's final `\n`; the line keeps its `\n`."""
     return line[:-2] + "\n" if line.endswith("\r\n") else line
 
 
 AUTO_FLAGS = "auto flags: "
+CONSOLE_LINES = ("XSLOT ", "XMAP ")   # the console's figures, sent once the engine got STATS (serve/engine/console.py)
 # the console's names: short ones, and `resident` is only the experts held in RAM, not the model
 AUTO_NAMES = {"peer-exclusive": "peer-excl", "pool-workers": "pool", "resident": "ram-experts"}
 
@@ -107,7 +122,7 @@ def relay_auto_flags(line: str) -> bool:
 # First words of the stdout lines the server reads (or knowingly ignores); any other line is the engine talking to
 # its log, such as a device-side trap message.
 PROTOCOL_LINES = (AUTO_FLAGS, "INFO ", "READY", "T ", "PP ", "PL ", "PT ", "RESUME ", "REUSED ", "DONE", "ERR", "BADM ",
-                  "BT ", "BDONE ", "YIELDED ", "VRAM ", "ENC ")
+                  "BT ", "BDONE ", "YIELDED ", "VRAM ", "ENC ", "CONV ", *CONSOLE_LINES)
 
 
 def log_unparsed(line: str, log) -> None:
@@ -369,8 +384,16 @@ class ProcessEngine:
         self._yielded = None                            # (slot, tokens read) of a read that gave way
         self._ctl_erred = False                         # the control lines ended on an ERR
         self.wlock = threading.Lock()                   # serializes stdin writes
+        self.console = ConsoleLines()                   # this process's XSLOT and XMAP figures
+        self.conversation = {}                          # the cache's figures from the engine's CONV lines
         self.pump = threading.Thread(target=self._pump, daemon=True)
         self.pump.start()
+        with self.wlock:                                # the console's figures from now on
+            try:
+                self.proc.stdin.write("STATS\n")
+                self.proc.stdin.flush()
+            except OSError:
+                pass
 
     def _note_load(self, status: dict) -> None:
         self.load_status = status
@@ -402,6 +425,14 @@ class ProcessEngine:
             log_unparsed(line, log)
             if line.startswith(AUTO_FLAGS):             # printed once, before READY; never a reply line
                 continue
+            if line.startswith(CONSOLE_LINES):          # the console's figures (STATS); never a reply line
+                if self.proc is proc:
+                    self.console.feed(line)
+                continue
+            if line.startswith("CONV "):                # the conversation cache's figures; never a reply line
+                if self.proc is proc:
+                    self.conversation = {**self.conversation, **conversation_facts(line)}
+                continue
             if line.startswith(FATAL_PREFIXES):         # before batch routing
                 if self.proc is proc:
                     self.silent_note = "unrecoverable verification failure: " + line[4:].strip()
@@ -425,6 +456,15 @@ class ProcessEngine:
         lines.put(None)
         for q in slot_q:
             q.put(None)
+
+    def note_request_error(self, why: str) -> None:
+        """The request's end=error reason into the engine log, where the death note and the console tail read."""
+        if hasattr(self.log, "write"):
+            try:
+                self.log.write(f"[server] request error: {why}\n")
+                self.log.flush()
+            except (OSError, ValueError):
+                pass
 
     def death_note(self) -> str:
         """What is known of why the engine ended: its exit code or signal and its last error line, never a guess."""
@@ -1453,4 +1493,4 @@ class ProcessEngine:
                     self.log.close()
                 self.proc = None
                 self.ended = True
-                self.progress, self.last = None, {}
+                self.progress, self.last, self.conversation = None, {}, {}

@@ -46,6 +46,9 @@ pack 带 MTP drafter 时开启。`--spec N` 设置窗口（默认 8：最后一�
 关闭。`--suffix-draft`（默认 3）还会用上下文里更早的一处重复来填满窗口。输出与纯解码完全一致
 （[精度](../precision/qwen38-flash-next.md#起草不改变输出)）。结构化输出 draft 得最好，散文最差。
 
+自我重复的失控回复会被退化重复保护（`--degenerate-min`、`--degenerate-run`）停止：回复越过 token 下限后仍持续整窗接受时，
+即以 `length` 结束。正常回复在下限之前就已结束，因此保护不会改变它们的输出。
+
 ## 并行槽位
 
 `--parallel N`（1 到 8）同时服务 N 个请求（[运行](../running.md#并发请求--parallel-n)）。

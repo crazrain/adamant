@@ -17,3 +17,11 @@ __pycache__/
 /tmp/
 /.ccache/
 .DS_Store
+/.chatgpt-bridge/
+ 
+.tmp/ 
+._* 
+.pre-*/ 
+measure/ 
+probe-results/ 
+*.bak

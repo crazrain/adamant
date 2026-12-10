@@ -158,6 +158,12 @@ struct Options : CommonOptions {
     /// it there instead of the MTP's drafts, where the MTP's own first guess agrees and the draft policy expects it to
     /// pay (basalt/spec/draft_policy.hpp).  On by default; 0 = MTP only.
     int suffix_draft = 3;
+    /// Degenerate-repetition guard: a runaway reply repeats itself, so every window is accepted whole.  Once a
+    /// reply has produced more than `degenerate_min` tokens and its last `degenerate_run` windows were all
+    /// accepted whole, it is stopped (finish "length").  Normal replies end before `degenerate_min`, so the
+    /// guard never touches them.  0 in either disables the guard.
+    int degenerate_min = 4096;
+    int degenerate_run = 64;
     /// The MTP's own window cap (0 = --spec): with --spec 6 --mtp-max-t 4 the long windows come from suffix matches.
     int mtp_max_t = 0;
     /// A control vector on the residual stream (basalt/kernels/cvec.hpp), with llama.cpp's flags: the

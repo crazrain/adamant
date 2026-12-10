@@ -41,6 +41,7 @@ bool parse_flag(const std::string& a, model::FlagArgs& args, Options& o, int& co
     else if (a == "--kv-resident") o.kv_resident = std::atoll(args.next("--kv-resident"));
     else if (a == "--no-capture") o.no_capture = true;
     else if (a == "--no-pool") o.no_pool = true;
+    else if (a == "--diag-main-card-bits") basalt::core::diagnostics().main_card_bits = true;
     else if (a == "--stage-timing") o.stage_timing = true;
     else if (a == "--graph-only") { o.graph_only = true; o.generates = false; }
     else if (a == "--gpu-only-full") o.gpu_only_full = true;
@@ -117,6 +118,8 @@ bool parse_flag(const std::string& a, model::FlagArgs& args, Options& o, int& co
         o.read_live_chunk = n;
     }
     else if (a == "--suffix-draft") o.suffix_draft = std::max(0, std::atoi(args.next("--suffix-draft")));
+    else if (a == "--degenerate-min") o.degenerate_min = std::max(0, std::atoi(args.next("--degenerate-min")));
+    else if (a == "--degenerate-run") o.degenerate_run = std::max(0, std::atoi(args.next("--degenerate-run")));
     else if (a == "--mtp-max-t") o.mtp_max_t = std::max(0, std::atoi(args.next("--mtp-max-t")));
     else if (a == "--control-vector") o.cvec_files.push_back({args.next("--control-vector"), 1.0f});
     else if (a == "--control-vector-scaled") {

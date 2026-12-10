@@ -1,0 +1,12 @@
+{
+  "model": "IQ3_XXS",
+  "run_dir": "D:\\study\\ai\\adamant\\benchmark\\results\\IQ3_XXS\\20261120_180428",
+  "question_count": 200,
+  "successful_requests": 200,
+  "failed_requests": 0,
+  "wall_clock_total_s": 600.44,
+  "request_time_sum_s": 600.43,
+  "mean_request_s": 3.002,
+  "completion_tokens_sum": 82573,
+  "aggregate_completion_tok_s": 137.52
+}

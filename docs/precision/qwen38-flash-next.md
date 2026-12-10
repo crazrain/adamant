@@ -41,6 +41,10 @@ The n-gram table the gather reads is the IQ4_NL table the download ships, unless
 table then serves the gather, so the rows read are 8-bit rather than 4.5-bit while the rows of the pack are not read at all. A Q5_0 or
 a BF16 table reads there too; a BF16 row widens to f32 exactly, so the gather is the checkpoint's own values with no table rounding.
 
+The hash that picks the rows (`offset[h] + hash % vocab[h]`) uses the table's own `qwen4exp.ple.head_vocab_sizes`, `.head_offsets` and
+`.layer_multipliers` from its GGUF metadata. A table whose rows cannot answer the row indices its metadata describes — a smaller table
+under a larger model's offsets — is refused at load, not read past its end.
+
 ### Expert tiers
 
 GPU experts run the same kernels on every tier, so an expert gives the same bits on either card. CPU experts quantize activations with
@@ -137,6 +141,9 @@ sequence, and its output does not depend on the window width either.
 - **Exactness:** 275 prompts, 256 greedy tokens, `--spec 0` against `--spec 7`, tiers pinned. IQ3_XXS: 275 identical, 62,271 of 62,271
   logit rows bit-identical, 69.9% of drafts accepted, 183.9 to 319.8 tok/s. IQ3_S: 275 identical, 60,878 of 60,878 rows, 70.1% accepted,
   145.1 to 239.5 tok/s. Prompts are short (19 to 395 tokens); this is the decode path, not long context.
+- **Suffix drafter 8-gram index:** the drafter keeps a trigram table and an 8-gram table and proposes the longer match, so an old
+  quoted source that lost its trigram slots is still found. Proposals change; output does not (256 greedy tokens identical,
+  trigram-only vs 8-gram build, `--spec 4`).
 - **Forced windows:** teacher-forced at T 1, 3 and 7, the 5,100 per-row lines (IQ3_S, 20 chunks, base PPL 2.2883) are byte identical.
 - **Sampled requests** are drawn from the model's distribution, but the window length sets which random draw each position uses, so a
   seeded sampled reply can differ between window widths.

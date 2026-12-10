@@ -8,6 +8,7 @@
 #include "basalt/core/on_device.hpp"
 #include "basalt/platform/compiler.hpp"
 #include "basalt/kernels/iq_kernels.hpp"
+#include "basalt/models/qwen4exp/shape.hpp"
 #include "basalt/kernels/cpu/expert_layout.hpp"
 #include "basalt/models/qwen4exp/geometry.hpp"
 #include "basalt/kernels/cpu/pool.hpp"
@@ -138,9 +139,19 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         err = "verify: " + why + " (the verify window reproduces the default native decode path)";
         return false;
     }
-    if (!basalt::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr) || ss.k != 10 || g.ssm_state_size != 128 ||
-        g.ssm_d_conv != 4) {
-        err = "verify: geometry differs from the artifact's";
+    std::string geom;   // the term that fails, with its value: the message has to say what to change
+    if (!basalt::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr))
+        geom = "the fused read is not built for n_embd " + std::to_string(g.n_embd) + " hc " + std::to_string(g.hc) +
+               " lr " + std::to_string(g.hc_lr) + ", the active shape is " +
+               std::to_string(basalt::models::qwen4exp::shape_index()) + " (" +
+               std::to_string(basalt::models::qwen4exp::active_shape().embd) + "/" +
+               std::to_string(basalt::models::qwen4exp::active_shape().lr) + ")";
+    else if (ss.k != g.n_expert_used)
+        geom = "the window picks " + std::to_string(ss.k) + " experts, the pack " + std::to_string(g.n_expert_used);
+    else if (g.ssm_state_size != 128) geom = "ssm_state_size " + std::to_string(g.ssm_state_size);
+    else if (g.ssm_d_conv != 4) geom = "ssm_d_conv " + std::to_string(g.ssm_d_conv);
+    if (!geom.empty()) {
+        err = "verify: geometry differs from the artifact's (" + geom + ")";
         return false;
     }
     if (le_ < 0) le_ = g.n_layers;
@@ -163,7 +174,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     const uint64_t NH = (uint64_t) g.n_head, HD = (uint64_t) g.head_dim, NKV = (uint64_t) g.n_head_kv;
     const uint64_t IQ = (uint64_t) g.idx_q_heads, ID = (uint64_t) g.idx_key_dim;
     const uint64_t nG = (uint64_t) g.n_gdn_layers(), nQ = (uint64_t) g.n_qsa_layers();
-    const uint64_t HS = (uint64_t) basalt::kernels::NG_HIST * basalt::kernels::NG_HC_DIM;
+    const uint64_t HS = (uint64_t) basalt::kernels::NG_HIST * g.hc_dim();
     const uint64_t TS = (uint64_t) (s.idx_block - 1) * ID;
     const int max_in = (int) std::max<uint64_t>(std::max<uint64_t>(N, ZV), NH * HD);
 

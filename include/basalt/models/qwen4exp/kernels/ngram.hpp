@@ -21,14 +21,17 @@
 // All of those are asserted observable in `ple_parity.cpp` rather than trusted.
 #pragma once
 
+#include "basalt/models/qwen4exp/shape.hpp"
+
 #include <cstdint>
 #include <string>
 
 namespace basalt::kernels {
 
-// ---- geometry, every value confirmed against the artifact ----
-inline constexpr int NG_N_EMBD = 2560;          // n_embd
-inline constexpr int PLE_HEAD_DIM = 160;        // qwen4exp.embedding_length_per_layer_input
+// ---- geometry, every value confirmed against Flash-Next's artifact.  Another model's widths are its own: the table's
+// row width is n_embd / 16 (the table's ne0, PleTable::head_dim), the block's widths the active shape's (ple_n_embd).
+inline constexpr int NG_N_EMBD = 2560;          // Flash-Next's n_embd
+inline constexpr int PLE_HEAD_DIM = 160;        // Flash-Next's qwen4exp.embedding_length_per_layer_input, the widest row read
 inline constexpr int NGRAM_SIZE = 3;            // qwen4exp.ple.ngram_size
 inline constexpr int HEADS_PER_NGRAM = 8;       // qwen4exp.ple.heads_per_ngram
 inline constexpr int PLE_N_HEADS = (NGRAM_SIZE - 1) * HEADS_PER_NGRAM;   // 16
@@ -36,6 +39,9 @@ inline constexpr int PLE_CONV_KERNEL = 4;       // qwen4exp.ple.conv_kernel
 inline constexpr int32_t PLE_EOS_TOKEN_ID = 248044;
 inline constexpr int NG_HC = 4;                 // hyper_connection.count
 inline constexpr int NG_HC_DIM = NG_HC * NG_N_EMBD;                      // 10240
+/// The loaded model's widths for the PLE block (the active shape's hidden size; a PLE pack's table rows are a sixteenth of it).
+inline int ple_n_embd() { return models::qwen4exp::active_shape().embd; }
+inline int ple_hc_dim() { return NG_HC * ple_n_embd(); }
 inline constexpr int NG_HIST = (PLE_CONV_KERNEL - 1) * NGRAM_SIZE;       // 9
 inline constexpr int32_t TOKEN_NULL = -1;       // LLAMA_TOKEN_NULL
 inline constexpr float NG_RMS_EPS = 1e-6f;
@@ -49,7 +55,7 @@ inline constexpr int PLE_ROW_BYTES_Q8_0 = (PLE_HEAD_DIM / 32) * 34;       // 170
 inline constexpr int PLE_ROW_BYTES_BF16 = PLE_HEAD_DIM * 2;               // 320: a BF16 row, two bytes a value
 inline constexpr int PLE_ROW_BYTES_MAX = PLE_ROW_BYTES_BF16;
 
-/// The artifact's own hash constants, transcribed from the GGUF metadata:
+/// Flash-Next's hash constants, transcribed from its GGUF metadata:
 ///
 ///     layer_multipliers = [23703573157769, 20109073645365, 8052911324071]
 ///     head_vocab_sizes  = [20000003, 20000023, ...]          16 entries, NOT an arithmetic sequence
@@ -60,10 +66,15 @@ inline constexpr int PLE_ROW_BYTES_MAX = PLE_ROW_BYTES_BF16;
 /// differences are 20, 10, ...).  A selftest is free to use whatever constants it likes, but a PARITY test
 /// against the artifact must use these, and the difference is recorded because it is exactly the kind of
 /// thing that gets copied from the reference into an engine.
+///
+/// These are Flash-Next's: a pack's own table is half the size (10,000,019 per head, 160,003,584 rows), so
+/// the loader takes the constants from the pack's metadata (`PleTable::read_consts`), never from here.
+/// This copy is the parity test's reference and the check that a pack's arrays are its own.
 struct PleConsts {
     uint64_t mult[NGRAM_SIZE];
     uint64_t vocab[PLE_N_HEADS];
     uint64_t offset[PLE_N_HEADS];
+    int32_t eos = PLE_EOS_TOKEN_ID;   ///< the id that ends a document: the history behind it is cut
 };
 PleConsts ple_artifact_consts();
 
@@ -97,12 +108,12 @@ int iq4nl_code(int code);
 ///     y[j + QK4_NL/2] = d * kvalues[qs[j] >> 4];
 /// so byte j carries elements j and j+16 - NOT 2j and 2j+1, which is the natural reading and which produces
 /// a perfectly plausible embedding of the wrong 160 values.
-void iq4nl_dequant_row(const uint8_t* row, float* out160);
+void iq4nl_dequant_row(const uint8_t* row, float* out, int width = PLE_HEAD_DIM);
 
 /// One 320-byte BF16 row -> 160 floats.  bf16 is the top half of an f32, so widening is exact for every value,
 /// normal or not: no codebook, no scale, no rounding to get wrong.  Each pair of bytes is assembled little-endian
 /// rather than reinterpreted, so the host's own byte order does not enter it.
-void bf16_dequant_row(const uint8_t* row, float* out160);
+void bf16_dequant_row(const uint8_t* row, float* out, int width = PLE_HEAD_DIM);
 
 /// How the table's rows are read. `Direct` is the default: 4 KiB reads from the SSD (platform::DirectFile),
 /// so the table never occupies the process's memory. `Mmap` is the earlier memory-mapped path, kept as the
@@ -126,6 +137,7 @@ struct PleIoOptions {
     /// (see PleReader::set_keepalive).
     double keepalive_ms = 0;
     double keepalive_window_s = 60;
+    int head_dim = PLE_HEAD_DIM;
 };
 
 /// The PLE table.  Held by pointer-to-impl so this header does not drag the file reader and the I/O ring into every
@@ -179,8 +191,21 @@ public:
     /// True when `PleIoOptions::lock` was asked for and the whole table was locked (false: pages only pre-touched).
     bool locked() const;
     uint64_t rows() const;
+    /// Values per row (the table's ne0: n_embd / 16, 160 for Flash-Next); a gathered token is 16 rows of it.
+    int head_dim() const;
     /// "IQ4_NL", "Q5_0", "Q8_0" or "BF16".
     const char* format() const;
+
+    /// The open file's own hash constants, read from its GGUF metadata:
+    /// `qwen4exp.ple.layer_multipliers`, `.head_vocab_sizes`, `.head_offsets`.
+    ///
+    /// The row indices are `offset[h] + hash % vocab[h]`, so these arrays decide which row of THIS table each
+    /// head reads. They are the model's own - Flash-Next's are twice the size - and using another model's
+    /// lands in the wrong rows and past the table's end, which adds a plausible-looking vector to layer 1.
+    ///
+    /// False with a reason when a key is missing, an array is not 16 (or 3) entries, the offsets are not the
+    /// running sum of the vocab sizes, or the table is shorter than the sum.
+    bool read_consts(PleConsts& out, std::string& err) const;
 
     /// 16 row indices -> 2560 floats.  The gathered rows are flattened HEAD-SLOWEST: row h's 160 values
     /// occupy `out[h*160, (h+1)*160)`, which is what `ggml_get_rows` does and what makes the result a plain

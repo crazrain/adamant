@@ -42,8 +42,10 @@
 
 ## 统计页面
 
-服务器地址提供一个页面，每秒从 `/metrics`、`/slots` 和 `/api/logs` 更新：GPU 负载、功耗、VRAM 和温度、RAM 与磁盘、
-带 60 秒图表的 decode 与 prefill 速率、槽位、最新请求，以及控制台行。
+服务器地址提供一个页面，每秒从 `/metrics`、`/slots` 和 `/api/logs` 更新：顶部是 decode、prefill 与专家卡片，
+下面是请求、槽位、硬件（GPU 负载、功耗、VRAM 和温度、RAM 与磁盘）和控制台行四个标签页。总计面板汇总服务器
+启动以来读取、复用和写入的 token。专家映射网格绘制固定抽样专家的查找次数；服务器发出 `STATS` 后引擎即上报，
+只有旧引擎时卡片显示各层占比。
 
 ## 磁盘上的会话：`--conversation-cache-disk-mib`
 

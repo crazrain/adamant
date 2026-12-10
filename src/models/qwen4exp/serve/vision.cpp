@@ -1,5 +1,6 @@
 // src/models/qwen4exp/serve/vision.cpp - vision operations for the persistent engine.
 #include "basalt/models/qwen4exp/shared_names.hpp"
+#include "basalt/models/qwen4exp/vision_geometry.hpp"
 #include "qfn_state.hpp"
 
 namespace basalt::models::qwen4exp::serve {
@@ -36,7 +37,7 @@ void QfnRuntime::enc_command(const std::string& cmd) {
     const auto t0 = Clock::now();
     struct Job { std::string out; basalt::vision::Size sz; std::vector<float> patches; };
     std::vector<Job> jobs;
-    const basalt::vision::Geometry geo;
+    const basalt::vision::Geometry geo = vision_geometry();
     int max_patches = 0;
     for (size_t i = 0; i < words.size(); i += 2) {
         std::ifstream f(words[i], std::ios::binary);
@@ -60,7 +61,7 @@ void QfnRuntime::enc_command(const std::string& cmd) {
     const auto t_dec = Clock::now();
     // the work that touches the cache starts from a quiet cache and device
     std::string e;
-    if (ba_job) { ba_thr.join(); ba_job = false; }
+    ba_join();
     if (!ver.wait_commit(e)) { reply_err(e); return; }
     apply_pending(true);
     if (!xq_drain()) { reply_err("an adaptive swap failed"); return; }

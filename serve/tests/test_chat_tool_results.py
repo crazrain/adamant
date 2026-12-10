@@ -14,6 +14,8 @@ from serve.util.text import ByteTokenizer
 
 TEMPLATE = ChatTemplate.from_file(Path(__file__).resolve().parents[1] / "chat_template.jinja")
 
+TURN = "<|" + "im_start" + "|>"      # the template's turn marker, spelled here to stay greppable
+
 
 def history():
     return [
@@ -37,7 +39,11 @@ def rendered(messages):
 
 
 class ChatToolResults(unittest.TestCase):
-    def test_reversed_results_of_the_same_function_follow_call_ids(self):
+    def test_a_history_opening_on_a_tool_result_opens_the_user_turn_it_needs(self):
+        # a trimmed conversation can begin on a tool result; the run must carry its own user turn, else
+        # the tool_response block reaches the model with no turn to belong to
+        p = TEMPLATE.render([{"role": "tool", "content": "RESULT_FROM_A"}], enable_thinking=False)
+        self.assertIn(f"{TURN}user\n<tool_response>", p)
         raw = history()
         before = copy.deepcopy(raw)
         ordered = raw[:2] + list(reversed(raw[2:]))
