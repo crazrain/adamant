@@ -18,3 +18,4 @@ __pycache__/
 /.ccache/
 .DS_Store
 /.chatgpt-bridge/
+.tmp/
