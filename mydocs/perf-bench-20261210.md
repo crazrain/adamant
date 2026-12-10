@@ -49,8 +49,11 @@ verify 읽기 원복 + prefill draft K/V fp8 행 읽기 + 배선)이 새 팩에�
 **판정: floor7b는 디코드 −8%(warm) / −11~12%(cold). 프리필은 평탄.** 두 빌드의 갈래:
 `floor7.exe` = `adamant-floor` 워크트리(브랜치 `floor7b`, 엔진 commit `84329673df-dirty`),
 `floor7b.exe` = 메인 트리 `qwen4-pr58-full`(엔진 commit `56b8d8f983-dirty`).
-메인 트리 쪽 추가분 = `977e9a6c`(fused read의 lr를 shape에서 옴김) + `ffc658f3`(serve
-스테이징) — 디코드 경로인 fused read의 lr 변경이 −25 t/s의 후보(추론). 8090 프로브의
+갈래점 `a93321b0c` 기준 양쪽 커밋 수: 메인 +3(`977e9a6c` fused read의 lr를 shape에서
+옴김, `ffc658f3` serve 스테이징, `56b8d8f9` 노트), adamant-floor +37(mix 체인 `fd83219c`,
+fp8 행 `befb5022`/`df75775d`, 직렬 hc 읽기 `84329673d`, 가드 `b729f2ff`, suffix
+drafter `84a805a3` 등). 디코드 −16~26 t/s의 범인은 40개 전체 또는 그 중간의 하나
+(추론: fused read의 lr 변경이 1순위 후보). 8090 프로브의
 57~69 t/s는 느린 쌍둥이(175선)가 경합에 눌린 얼굴과 맞다.
 - 서빙 유지값 = floor7. floor7b는 디코드에서 뒤처져 유지 후보가 아님.
   재실행(`20261210-f7b1209f`, r_0005–r_0019): chat 210.4(215.2–206.6), agent 208.3
