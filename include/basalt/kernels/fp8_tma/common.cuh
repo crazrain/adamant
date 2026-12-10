@@ -16,10 +16,12 @@
 #include <math_constants.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <utility>
 
 namespace basalt::kernels::fp8_tma {
@@ -122,6 +124,7 @@ __device__ __forceinline__ void mma_fp8_e4m3(float& c0, float& c1, float& c2, fl
     constexpr unsigned kUnitScale8 = 0x7Fu;
     constexpr unsigned short kScaleBlockId = 0;
     constexpr unsigned short kScaleThreadId = 0;
+#if __CUDA_ARCH__ >= 1000
     asm volatile("mma.sync.aligned.kind::mxf8f6f4.block_scale.scale_vec::1X."
                  "m16n8k32.row.col.f32.e4m3.e4m3.f32.ue8m0 "
                  "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3}, "
@@ -129,6 +132,13 @@ __device__ __forceinline__ void mma_fp8_e4m3(float& c0, float& c1, float& c2, fl
                  : "+f"(c0), "+f"(c1), "+f"(c2), "+f"(c3)
                  : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1), "r"(kUnitScale8), "h"(kScaleBlockId),
                    "h"(kScaleThreadId), "r"(kUnitScale8), "h"(kScaleBlockId), "h"(kScaleThreadId));
+#else
+    // Ada's plain FP8 MMA: the same E4M3 product with the row scales applied outside the MMA
+    asm volatile("mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32 "
+                 "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\n"
+                 : "+f"(c0), "+f"(c1), "+f"(c2), "+f"(c3)
+                 : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
+#endif
 }
 
 // ---- pipeline -----------------------------------------------------------------------------------------------------
@@ -173,8 +183,16 @@ __device__ __forceinline__ void cta_mbarrier_init(std::uint64_t* barrier, std::u
     asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;" : : "r"(smem_addr(barrier)), "r"(arrivals) : "memory");
 }
 
-__device__ __forceinline__ void cta_mbarrier_wait(std::uint64_t* barrier, std::uint32_t phase) {
+// The sequence counters behind a barrier pair: below compute capability 9 the mbarrier waits and the
+// transaction arrival do not exist, so producer and consumer hand phases through these counters.
+__device__ __forceinline__ unsigned* cta_mbarrier_seq(std::uint64_t* base, int stages) {
+    return reinterpret_cast<unsigned*>(smem_addr(base) + 16u * static_cast<unsigned>(stages));
+}
+
+__device__ __forceinline__ void cta_mbarrier_wait(std::uint64_t* barrier, std::uint32_t phase, unsigned* seq) {
     constexpr std::uint32_t kSuspendTicks = 0x989680;
+#if __CUDA_ARCH__ >= 900
+    (void) seq;
     asm volatile("{\n"
                  ".reg .pred done;\n"
                  "wait_loop_%=: \n"
@@ -186,31 +204,89 @@ __device__ __forceinline__ void cta_mbarrier_wait(std::uint64_t* barrier, std::u
                  :
                  : "r"(smem_addr(barrier)), "r"(phase), "r"(kSuspendTicks)
                  : "memory");
+#else
+    // Ada: the counter's completed-phase parity, one behind the counter itself
+    (void) barrier;
+    const unsigned target = phase ^ 1U;
+    asm volatile("{\n"
+                 ".reg .pred done;\n"
+                 ".reg .b32 parity;\n"
+                 ".reg .b32 v;\n"
+                 "wait_loop_%=: \n"
+                 "ld.acquire.cta.shared.b32 v, [%0];\n"
+                 "and.b32 parity, v, 1;\n"
+                 "setp.eq.b32 done, parity, %1;\n"
+                 "@done bra wait_done_%=;\n"
+                 "bra wait_loop_%=;\n"
+                 "wait_done_%=: \n"
+                 "}\n"
+                 :
+                 : "r"(smem_addr(seq)), "r"(target)
+                 : "memory");
+#endif
 }
 
-__device__ __forceinline__ void cta_mbarrier_arrive(std::uint64_t* barrier) {
+__device__ __forceinline__ void cta_mbarrier_arrive(std::uint64_t* barrier, unsigned* seq) {
+#if __CUDA_ARCH__ >= 900
+    (void) seq;
     asm volatile("mbarrier.arrive.shared::cta.b64 _, [%0];" : : "r"(smem_addr(barrier)) : "memory");
+#else
+    (void) barrier;
+    atomicAdd(seq, 1u);
+#endif
 }
 
-__device__ __forceinline__ void cta_mbarrier_arrive_expect_tx(std::uint64_t* barrier, std::uint32_t bytes) {
+__device__ __forceinline__ void cta_mbarrier_arrive_expect_tx(std::uint64_t* barrier, std::uint32_t bytes,
+                                                              unsigned* seq) {
+#if __CUDA_ARCH__ >= 900
+    (void) seq;
     asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;"
                  :
                  : "r"(smem_addr(barrier)), "r"(bytes)
                  : "memory");
+#else
+    // Ada: the producer's own cp.async groups finish first, then the counter publishes the stage
+    (void) barrier;
+    (void) bytes;
+    cp_wait<0>();
+    const unsigned next = *seq + 1u;
+    asm volatile("st.release.cta.shared.b32 [%0], %1;" :: "r"(smem_addr(seq)), "r"(next) : "memory");
+#endif
 }
 
-__device__ __forceinline__ void cta_mbarrier_fence_init() {
-    asm volatile("fence.mbarrier_init.release.cluster;" : : : "memory");
+__device__ __forceinline__ void cta_mbarrier_fence_init(std::uint64_t* base, int stages) {
+    unsigned* seq = cta_mbarrier_seq(base, stages);
+    for (int i = 0; i < 2 * stages; ++i) seq[i] = 0;
+#if __CUDA_ARCH__ >= 900
+    asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+#endif
+    __syncthreads();
 }
 
 // The caller owns tensor-map geometry, shared layout, and mbarrier transaction accounting.
 __device__ __forceinline__ void tma_load_2d(void* destination, const CUtensorMap* map, int c0, int c1,
                                             std::uint64_t* barrier) {
+#if __CUDA_ARCH__ >= 900
     asm volatile("cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes "
                  "[%0], [%1, {%2, %3}], [%4];"
                  :
                  : "r"(smem_addr(destination)), "l"(map), "r"(c0), "r"(c1), "r"(smem_addr(barrier))
                  : "memory");
+#else
+    // Ada has no tensor-map transfers: the kernels that call this never launch there
+    (void) destination; (void) map; (void) c0; (void) c1; (void) barrier;
+#endif
+}
+
+// Host side: the tensor-map loads need compute capability 9; below it the FP8 chain's TMA kernels stay unlaunched.
+inline bool fp8_tma_supported() {
+    static const bool ok = [] {
+        int dev = 0, major = 0;
+        cudaGetDevice(&dev);
+        cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev);
+        return major >= 9;
+    }();
+    return ok;
 }
 
 // ---- reductions ---------------------------------------------------------------------------------------------------
@@ -298,7 +374,7 @@ __device__ __forceinline__ float2 bf16x2_bits_to_float2(std::uint32_t bits) {
 }
 
 __device__ __forceinline__ unsigned fp8_e4m3x2_to_bf16x2_bits(unsigned packed) {
-#if __CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 2)
+#if __CUDA_ARCH__ >= 900 && (__CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 2))
     unsigned result;
     asm("cvt.rn.bf16x2.e4m3x2 %0, %1;" : "=r"(result) : "h"(static_cast<std::uint16_t>(packed)));
     return result;
@@ -350,10 +426,18 @@ template <class... KernelArgs, class... CallArgs>
 
 // Every producer CTA must call this at least once or exit. This enables dependent scheduling but does not make
 // producer writes visible to the consumer.
-__device__ __forceinline__ void trigger_dependents() { cudaTriggerProgrammaticLaunchCompletion(); }
+__device__ __forceinline__ void trigger_dependents() {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+    cudaTriggerProgrammaticLaunchCompletion();
+#endif
+}
 
 // Call on every consumer control path before its first access to producer-dependent data.
-__device__ __forceinline__ void wait_for_dependencies() { cudaGridDependencySynchronize(); }
+__device__ __forceinline__ void wait_for_dependencies() {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+    cudaGridDependencySynchronize();
+#endif
+}
 
 // ---- host launch helpers ------------------------------------------------------------------------------------------
 

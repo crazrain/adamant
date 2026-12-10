@@ -131,6 +131,35 @@ verify 9.20 + draft 1.95 — shape@r6000(11.34, 2.09, 19.79)과 같거나 낫다
 프리필 +2.6/+3.5/+3.6%, 디코드 −2.7/−2.5%. shape@r10000 대비: 디코드 +4.6/+4.0%.
 **두 런 일치: 프리필 +3%, 디코드 187(shape@r6000 대비 −2.5~−2.7%).** run1의 184는 콜드 얼굴.
 
+## Updated MTP 팩 (태그 `20261209-mtp1207`, r_0008–r_0039)
+
+조건: floorb 절과 동일(엔진 `bin\basalt.floor.exe`, config `qwen4-35b-a3b-nvfp4-r6000.config`,
+reserve 6000) + 팩만 교체: `models\Qwen4-35B-A3B-NVFP4.basalt`(HF jesdga Qwen4-35B-A3B-Basalt,
+updated MTP weights). 서빙 부트 1–2는 첫 요청에서 죽었다(`fused_gr_read_multi: invalid
+arguments for token 0`), 부트 3이 conversation cache를 복원하고 살아남 — 벤치 전수(워밍업 포함)
+는 부트 3, warm cache. `conditional draft graph failed (mtp: bf16_gemv_fp32_mmvf: null or
+misaligned pointer)` 경고는 모든 부트.
+
+| 항목 | t/s (min–max) | floorb2 | Δ |
+|---|---|---|---|
+| prefill 4k | 4,566 (3,750–6,335) | 6,407 | −28.7% |
+| prefill 16k | 5,931 (4,108–5,939) | 6,526 | −9.1% |
+| prefill 32k | 6,270 (5,631–6,303) | 6,496 | −3.5% |
+| chat decode (56t→512t) | 168.9 (168.0–169.7) | 187.3 | **−9.8%** |
+| agent decode (34,180t→512t) | 171.8 (170.1–172.2) | 187.4 | **−8.3%** |
+
+창 면(engine.log): 11.46 ms/창(11.16), acceptance 1274/1789 = 71.2%(82/80%), hit 0.90–0.993.
+
+**판정: 디코드 −9~10%, 프리필도 함께 하락.** 초안 그래프 캡처가 모든 부트에서 실패하고
+스텝당 그래프 폴백으로 돌기 때문에 라운드당 런처 오버헤드가 디코드에 앉은 얼굴로 읽는다.
+콜드 캐시 첫 요청은 토큰 0에서 죽는다(벤치 중엔 warm cache라 전 런 `finish` 정상이나,
+캐시 비운 뒤 첫 요청은 위험). updated MTP 팩의 초안 섹션(fp8 hc 행, Q8_0 헤드)을 엔진의
+12-04 이전 접근자가 읽는다: `bf16()` 액세서와 게이트 없는 행 매핑. 상류 수정 후보:
+`57b47a912`(12-04, 평면 없는 폭에서 Q8_0 행 복사), `5abfeee75`(12-05, hc FP8 로드 스테이징),
+`45d6c0dca`(12-08, 초안 hc FP8 행 읽기). 체리픽 후 재측정 후보.
+- prefill 4k 중앙값은 run3 4,566에 끌림(run2 6,335): 4k만 보면 floorb2 범위 안.
+- agent decode run2 wall 29.96s(주변 8–10s): 벤치 중 들어온 트래픽 자국, 디코드 t/s는 정상.
+
 ## 각주
 - 워밍업 `r_0012`의 `reasoning_tokens: 4` — 스크립트대로 워밍업이라 폐기, 유효 런 전수 0.
 - prefill 4k `r_0017` = 4,632: 콜드 수렴(12-08 shape 4k와 동일 패턴). 중앙값 6,245는 run2–3(6,283/6,245)에 수렴.
@@ -141,3 +170,52 @@ verify 9.20 + draft 1.95 — shape@r6000(11.34, 2.09, 19.79)과 같거나 낫다
   판정은 `prompt_tokens` 매칭한 자사 레코드만 사용.
 - throttle `power cap`(162.7/202.5 W): 디코드 192 t/s에서도 파워 캡 위아래로 동일 — 캡 상향 시
   디코드 여력 확인 필요(다음 측정 후보).
+
+## Floor2 서빙 (`bin\basalt.floor2.exe`, 유저 8080, 태그 `floor2-1209`)
+
+조건: 서빙 = 유저 8080 (server+engine, `basalt.floor2.exe` = 커밋 `a93321b0c` full 트리),
+config `qwen4-35b-a3b-nvfp4-r6000.config` + 런타임: ctx 256000, kv int8, reserve 6000,
+vision on, conversation cache `T:/adamant/conversations` (유저 슬롯). 슬롯 8,030(13,552 MiB),
+RAM 11.69 GiB 안정·파일 0. 태그 `floor2-1209`, 3회 중앙값.
+
+| 항목 | t/s (min–max) | floorb2 (floor@r6000) | Δ |
+|---|---|---|---|
+| prefill 4k | 5,117 (4,272–5,391) | 6,407 | −20.1% |
+| prefill 16k | 6,364 (5,411–6,411) | 6,526 | −2.5% |
+| prefill 32k | 6,415 (6,355–6,501) | 6,496 | −1.2% |
+| chat decode (48t→512t) | 146.8 (143.9–148.3) | 187.3 | −21.6% |
+| agent decode (34,148t→512t) | 151.7 (149.6–152.4) | 187.4 | −19.1% |
+
+창 면(engine.log, 유저 트래픽): 21.28 ms/창 = verify 18.33 (**GPU-reach wait 16.59** +
+host 0.72) + draft 2.94, 3.45 토큰/창, VRAM hits 29.29, CPU experts 0.37, `pcie_frac 0.55`,
+스왑 419/요청, hit 98.7–99.7%.
+
+**판정: 디코드 −19~22%, 프리필 16k/32k 평탄, 4k −20%(콜드 수렴 후보).** 갭의 얼굴 =
+`pcie_frac 0.55` + GPU-reach wait 16.59: 티어(8,030 슬롯)가 작업 세트를 못 덮어 라우팅된
+expert가 PCIe/RAM 쪽에서 기다림 — floorb2(0.00, 11.16 ms/창)와 다른 상태. 유저 서빙의
+요청 패턴(110k 캐시 복원 + 슬롯 회전)에서 티어 커버리지가 갈린다. exe 차이(full 트리)의
+효과는 표에서 분리 불가: 같은 config로 floor.exe 재기동해 재측정 후보.
+
+## A/B: exe × 팩 (floor, floor2 × old, mtp1209)
+
+조건: 위 floor2 절의 "floor.exe 재기동 재측정"을 그대로 수행. 유저 8080, `r6000` config,
+`--grammar on`, reserve 6000. 태그 `1209c`(floor2+old 재측정), `1209d`(floor+old).
+
+| exe | 팩 | chat decode | agent decode | p32k decode |
+|---|---|---|---|---|
+| shape | old | 192.4 | 192.2 | 기준선 |
+| floor | old | 184.8 (1209d) | 183.2 | 191.3 |
+| floor2 | old | 146.8 (floor2-1209) | 151.7 | 145.1 |
+| floor2 | mtp1209 | 180.9 (1209b) | 179.3 | 179.7 |
+
+**판정**
+- 체인 커널이 old 팩 행에서 −20~22%: floor→floor2, 팩 동일. 갭의 얼굴(`pcie_frac 0.55`,
+  GPU-reach wait)은 체인 커널의 라우팅이 만든다.
+- 새 팩(mtp1209)은 체인 위에서 +26~29 회수하지만 floor+old(184.8)에는 못 미친다.
+- floor+old ≈ shape −4~5%: 게이트/뺑뺑이 제거와 LR hunk는 중립.
+- 내 w_inject 패치는 중립: old·new 메타 모두 `mtp.draft_vocab = False`, `expert_format q2_0`
+  동일, accept 66–80% (old 서빙 76–78%와 동급).
+- **서빙 추천: `floor.exe` + old 팩 (184.8/183.2, 게이트 포함).** 새 mtp는 속도선이 아니라
+  품질선. 새 mtp를 쓰려면 `floor2 + mtp1209` = 180.9/179.3.
+- floor3(체인 이전 커널 + fix)는 floor worktree 편집이 트리 정리로 사라져 재현 불가:
+  체인 커널과 old 행의 조합만 남는다.

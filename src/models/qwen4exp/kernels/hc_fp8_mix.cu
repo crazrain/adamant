@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <atomic>
 #include <unordered_map>
 
 namespace basalt::kernels {
@@ -922,6 +923,12 @@ struct Read {
     float* mixed;        // [m][H]
 };
 
+template <int Columns>
+constexpr int stream_down_shared_bytes() {
+    constexpr int H = G::kWidth, Threads = Columns <= 2 ? 256 : 512;
+    return (H * 2 + Threads / 32 * 4 + 4 + 15) / 16 * 16;
+}
+
 void launch_stream(const Read& r, Mode mode, Scratch s, cudaStream_t stream) {
     const int m = r.in.columns;
     VectorWeights d{r.down.codes, reinterpret_cast<const Bf*>(r.down.scales), r.inject};
@@ -930,29 +937,31 @@ void launch_stream(const Read& r, Mode mode, Scratch s, cudaStream_t stream) {
     const UpOutput out{s.normalized, r.mixed, m};
     with_mode(mode, [&]<Mode M>() {
         const auto submit = [&]<int Columns, bool Inject>() {
-            constexpr auto kernel = combine_stream_down<Columns, M, Inject>;
+            constexpr int kRowsPerCta = Columns <= 2 ? 8 : 16;
+            constexpr int kBlocks = ((G::kRank + 4 + kRowsPerCta - 1) / kRowsPerCta) * (Columns * 4);
+            constexpr auto kernel = combine_stream_down<kBlocks, Columns, M>;
             const int bytes = prepare_shared<stream_down_shared_bytes<Columns>(), kernel, true>();
             // the caller's PdlScope says whether the read follows a kernel (and takes its plain launch here)
-            launch_pdl(kernel, dim3(G::kRank / kDownRowsPerCta), dim3(1024), (std::size_t) bytes, stream, r.in,
-                       (const std::uint8_t*) r.down.codes, reinterpret_cast<const Bf*>(r.down.scales), r.inject,
-                       stage ? s.staged : nullptr, s.normalized, values, r.inject_out);
+            launch_pdl(kernel, dim3(kBlocks), dim3(1024), (std::size_t) bytes, stream, r.in,
+                       VectorWeights{r.down.codes, reinterpret_cast<const Bf*>(r.down.scales), Inject ? r.inject : nullptr},
+                       stage ? s.staged : nullptr, s.normalized, s.partials);
             FP8_TMA_CUDA_CHECK(cudaGetLastError());
         };
+        const bool inj = r.inject != nullptr;
         switch (m) {
-        case 1: return submit.template operator()<1>();
-        case 2: return submit.template operator()<2>();
-        case 3: return submit.template operator()<3>();
-        default: return submit.template operator()<4>();
+        case 1: return inj ? submit.template operator()<1, true>() : submit.template operator()<1, false>();
+        case 2: return inj ? submit.template operator()<2, true>() : submit.template operator()<2, false>();
+        case 3: return inj ? submit.template operator()<3, true>() : submit.template operator()<3, false>();
+        default: return inj ? submit.template operator()<4, true>() : submit.template operator()<4, false>();
         }
     });
     using Sg = Segment<16, 16>;
     using S = GroupedUpSchedule<Sg, 16>;
-    constexpr auto kernel = grouped_up_kernel<Sg, 16, true>;
+    constexpr auto kernel = grouped_up_kernel<Sg, 16>;
     const int bytes = prepare_shared<S::kSharedBytes, kernel>();
     FP8_TMA_CUDA_CHECK(launch_dependent({dim3(G::kTotal / S::kBlockRows), dim3(S::kThreads), std::size_t(bytes), stream}, kernel,
-                                   (const std::uint8_t*) nullptr, (const float*) nullptr, r.up.codes,
-                                   reinterpret_cast<const Bf*>(r.up.scales), UpOutput{s.normalized, r.mixed, m},
-                                   (const float*) values, (const float*) (stage ? s.staged : nullptr), r.in.R_out));
+                                   (const std::uint8_t*) (stage ? s.staged : nullptr), (const float*) s.controls, r.up.codes,
+                                   reinterpret_cast<const Bf*>(r.up.scales), UpOutput{s.normalized, r.mixed, m}));
 }
 
 template <class Sg, int T, bool Inject>

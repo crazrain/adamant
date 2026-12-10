@@ -97,7 +97,7 @@ int sessions(Context& context) {
             return 1;
         }
         // this stage's fused hyper-connection reads need its device's copies
-        if (!basalt::core::Verifier::prepare_hc8(st.wt, g, err)) {
+        if (!basalt::core::Verifier::prepare_hc8(st.wt, g, context.reads, err)) {
             basalt::log::error("basalt generate", "layer split, CUDA%d: %s", st.dev, err.c_str());
             return 1;
         }

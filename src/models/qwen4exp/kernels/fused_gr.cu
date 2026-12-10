@@ -75,6 +75,7 @@ int fused_gr_variant();
 
 #define Q4_NS q4_a3b
 #define Q4_SHAPE kA3b
+#define Q4_IS_A3B
 #include "fused_gr_body.inc"
 #undef Q4_NS
 #undef Q4_SHAPE

@@ -77,7 +77,7 @@ struct Fp8A8TmaMmaSchedule
     static constexpr int kConsumerWarps = Base::kWarps;
     static constexpr int kThreads = kProducerThreads + Base::kThreads;
     static constexpr int kStorageBytes = Base::kSharedBytes;
-    static constexpr int kBarrierBytes = Stages * 2 * sizeof(std::uint64_t);
+    static constexpr int kBarrierBytes = Stages * 2 * sizeof(std::uint64_t) + Stages * 8;
     static constexpr int kSharedBytes = kStorageBytes + kBarrierBytes;
     static constexpr int kSplitWaveCtas = 0;
     static constexpr int kReductionBlocks = 1;
@@ -401,7 +401,7 @@ struct alignas(64) TmaMap {
 };
 static_assert(sizeof(TmaMap) == sizeof(CUtensorMap), "a map argument is the descriptor's size");
 
-struct alignas(128) Fp8TmaDescriptors {
+struct alignas(64) Fp8TmaDescriptors {
     TmaMap activation;
     TmaMap weight;
 };
@@ -480,22 +480,23 @@ __global__ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void
     auto* weight = activation + S * BT * BK;
     auto* full = reinterpret_cast<std::uint64_t*>(fp8_tma_shared + fp8_tma_scratch_bytes<Schedule, Epilogue>);
     auto* empty = full + S;
+    unsigned* seq_full = cta_mbarrier_seq(full, S);
+    unsigned* seq_empty = seq_full + S;
     if (threadIdx.x == 0) {
 #pragma unroll
         for (int stage = 0; stage < S; ++stage) {
             cta_mbarrier_init(full + stage, 1);
             cta_mbarrier_init(empty + stage, Schedule::kConsumerWarps);
         }
-        cta_mbarrier_fence_init();
     }
-    __syncthreads();
+    cta_mbarrier_fence_init(full, S);
 
     if (threadIdx.x < Schedule::kProducerThreads) {
         if (threadIdx.x == 0) {
             for (int kt = 0; kt < tiles_k; ++kt) {
                 const int stage = kt % S;
-                cta_mbarrier_wait(empty + stage, 1U ^ ((kt / S) & 1U));
-                cta_mbarrier_arrive_expect_tx(full + stage, (BT + BR) * BK);
+                cta_mbarrier_wait(empty + stage, 1U ^ ((kt / S) & 1U), seq_empty + stage);
+                cta_mbarrier_arrive_expect_tx(full + stage, (BT + BR) * BK, seq_full + stage);
                 tma_load_2d(activation + stage * BT * BK, descriptors.activation.get(), (k_begin + kt) * BK,
                             token_begin, full + stage);
                 if constexpr (RowPolicy::kPaired) {
@@ -519,11 +520,11 @@ __global__ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void
     float accumulators[Schedule::kMmaTokens][Schedule::kMmaRows][4] = {};
     for (int kt = 0; kt < tiles_k; ++kt) {
         const int stage = kt % S;
-        cta_mbarrier_wait(full + stage, (kt / S) & 1U);
+        cta_mbarrier_wait(full + stage, (kt / S) & 1U, seq_full + stage);
         fp8_mma_compute_stage<Schedule>(activation + stage * BT * BK, weight + stage * BR * BK, accumulators, warp, lane);
         // Release only after every lane in this consumer warp has finished its shared reads.
         __syncwarp();
-        if (lane == 0) cta_mbarrier_arrive(empty + stage);
+        if (lane == 0) cta_mbarrier_arrive(empty + stage, seq_empty + stage);
     }
     if constexpr (SplitK) {
         if (partial >= 0) {
