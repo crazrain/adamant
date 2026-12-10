@@ -69,24 +69,4 @@ void native_ple_postops_batch(float* key, float* hidden, const float* value, flo
     else ple_2048::native_ple_postops_batch(key, hidden, value, history, w, query_norm, gated, gate, T, stream);
 }
 
-void native_ple_postops(const float* projected_key, const float* hidden,
-                        const float* value, const float* history,
-                        const PleWeights& w, const NativePlePostopsBuffers& b, void* stream) {
-    if (w.n_embd == 2048) native_ple_postops_impl<2048>(projected_key, hidden, value, history, w, b, stream);
-    else if (w.n_embd == 2560) native_ple_postops_impl<2560>(projected_key, hidden, value, history, w, b, stream);
-    else throw std::invalid_argument("unsupported PLE width");
-}
-
-void native_ple_window(const PleWindowArgs& a, const PleWeights& w, void* stream) {
-    if (w.n_embd == 2048) native_ple_window_impl<2048>(a, w, stream);
-    else if (w.n_embd == 2560) native_ple_window_impl<2560>(a, w, stream);
-    else throw std::invalid_argument("unsupported PLE width");
-}
-
-void native_ple_postops_batch(float* key, float* hidden, const float* value, float* history, const PleWeights& w,
-                              float* query_norm, float* gated, float* gate, int T, void* stream) {
-    if (w.n_embd == 2048) native_ple_postops_batch_impl<2048>(key, hidden, value, history, w, query_norm, gated, gate, T, stream);
-    else if (w.n_embd == 2560) native_ple_postops_batch_impl<2560>(key, hidden, value, history, w, query_norm, gated, gate, T, stream);
-    else throw std::invalid_argument("unsupported PLE width");
-}
 } // namespace basalt::kernels
