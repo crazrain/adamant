@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "models": [
+    {
+      "model": "models/Qwen3.8-FN-UD-IQ4_XS.basalt",
+      "alias": "Qwen3.8-Flash-Next",
+      "gpu": "0",
+      "kv": "int8",
+      "kv-resident": 0,
+      "parallel": 1,
+      "vision": "dynamic"
+    }
+  ],
+  "engine": {
+    "max-context": 262144,
+
+    "expert-cache": "auto",
+    "resident-experts": true,
+    "vram-reserve-mib": 2000,
+
+    "adapt-every": 1,
+    "adapt-swaps": 160,
+    "adapt-decay": 0.97,
+
+    "prefill": "auto:16384",
+    "prefill-cpu-share": 0.5,
+    "spec": 4,
+
+    "pool-workers": 13,
+
+    "conversation-cache-mib": 8192,
+    "conversation-cache-slots": 2,
+    "conversation-cache-min-tokens": 16384,
+    "conversation-cache-min-free-mib": 1536,
+    "conversation-cache-disk-mib": 65536,
+    "conversation-cache-dir": "T:/adamant/conversations"
+  },
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8080
+  }
+}
