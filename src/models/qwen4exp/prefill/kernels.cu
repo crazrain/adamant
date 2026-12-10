@@ -201,6 +201,14 @@ void blob_dequant(const uint8_t* blob, uint16_t* gu16, uint16_t* down16, void* s
     }
 }
 
+void blob_dequant_f16(const uint8_t* blob, uint16_t* gu16, uint16_t* down16, void* stream) {
+    switch (shape_index()) {
+        case kMoeShape: prefill_moe::blob_dequant_f16(blob, gu16, down16, stream); break;
+        case kA3bShape: prefill_a3b::blob_dequant_f16(blob, gu16, down16, stream); break;
+        default: prefill_flash::blob_dequant_f16(blob, gu16, down16, stream); break;
+    }
+}
+
 void swiglu_interleaved(const float* gu, uint16_t* h16, int64_t n, void* stream) {
     switch (shape_index()) {
         case kMoeShape: prefill_moe::swiglu_interleaved(gu, h16, n, stream); break;
