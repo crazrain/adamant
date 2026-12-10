@@ -99,7 +99,7 @@ int SuffixDrafter::propose(int max_k, int32_t* out) {
     last_match_ = best_len;
     int k = 0;
     // The continuation may run into the current suffix (periodic text); reading history up to `cur` is valid.
-    for (size_t q = best_end + 1; q <= cur && k < max_k; ++q) out[k++] = hist_[q];
+    for (size_t q = best_end + 1; q <= cur && q < floor_ && k < max_k; ++q) out[k++] = hist_[q];
     return k;
 }
 
