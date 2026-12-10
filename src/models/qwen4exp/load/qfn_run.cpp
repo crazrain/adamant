@@ -234,8 +234,6 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     // Where the experts live.  The model keeps every quantized tensor in its GGUF form, so its experts run in verify
     // windows only (--spec) and its dense projections, head and embedding come from the source tensors.
     {
-<<<<<<< HEAD
-=======
         basalt::core::ModelGeometry g0;
         try {
             const basalt::GgufFile pack_meta(o.native_shards.front());
@@ -254,7 +252,6 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
         } catch (const std::exception& e) {
             return fatal_start_error(o.model + ": " + e.what());
         }
->>>>>>> origin/main
         std::vector<uint8_t> text;
         bool layout_ok = basalt::core::read_range(srcs.experts_layout, text, err) &&
                          basalt::kernels::cpu::expert_layout_load_text(std::string(text.begin(), text.end()), geometry.n_layers,

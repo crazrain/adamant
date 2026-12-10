@@ -13,15 +13,6 @@ namespace basalt::prefill::detail {
 
 using Clock = std::chrono::steady_clock;
 constexpr float EPS = 1e-6f;
-<<<<<<< HEAD
-// The active shape's widths and the pack's expert counts. The load selects the shape; `sync_dims` copies it
-// in at each entry (init, bytes_needed, layout_fits) before anything here is read. Until then the values are Flash-Next's.
-struct Dims {
-    int64_t N, D, C, ZV, HV, FF, NH, IDXD, IDXQ, SFF, LR, K, NE;
-    constexpr explicit Dims(const basalt::models::qwen4exp::Shape& s)
-        : N(s.embd), D(4 * s.embd), C(s.conv()), ZV(s.value()), HV(s.gdn_v), FF(s.ff), NH(s.heads), IDXD(s.idx_dim),
-          IDXQ(s.idx_q()), SFF(s.ff), LR(s.lr), K(10), NE(512) {}
-=======
 // The active shape's widths (models/qwen4exp/shape.hpp) and the pack's expert counts, which the prompt path reads at run time:
 // `sync_dims` copies them in at each entry (init, bytes_needed, layout_fits), before anything here is read.
 struct Dims {
@@ -29,21 +20,10 @@ struct Dims {
     constexpr explicit Dims(const basalt::models::qwen4exp::Shape& s)
         : N(s.embd), D(4 * s.embd), C(s.conv()), ZV(s.value()), HV(s.gdn_v), FF(s.ff), NH(s.heads), IDXD(s.idx_dim), IDXQ(s.idx_q()), SFF(s.ff),
           LR(s.lr), K(10), NE(512) {}
->>>>>>> origin/main
 };
 inline Dims g_dims{basalt::models::qwen4exp::kFlash};
 inline void sync_dims(const core::ModelGeometry& g) {
     g_dims = Dims(basalt::models::qwen4exp::active_shape());
-<<<<<<< HEAD
-    g_dims.FF = g.n_ff;
-    g_dims.SFF = g.ffn_width();
-    g_dims.K = g.n_expert_used;
-    g_dims.NE = g.n_expert;
-}
-inline const int64_t &N = g_dims.N, &D = g_dims.D, &C = g_dims.C, &ZV = g_dims.ZV, &HV = g_dims.HV, &FF = g_dims.FF,
-                     &NH = g_dims.NH, &IDXD = g_dims.IDXD, &IDXQ = g_dims.IDXQ, &SFF = g_dims.SFF, &LR = g_dims.LR,
-                     &K = g_dims.K, &NE = g_dims.NE;
-=======
     g_dims.FF = g.n_ff;               // the experts' width (a dense model's gated MLP is read from SFF)
     g_dims.SFF = g.ffn_width();
     g_dims.K = g.n_expert_used;       // experts the router picks per token (0: a dense model)
@@ -52,7 +32,6 @@ inline const int64_t &N = g_dims.N, &D = g_dims.D, &C = g_dims.C, &ZV = g_dims.Z
 inline const int64_t &N = g_dims.N, &D = g_dims.D, &C = g_dims.C, &ZV = g_dims.ZV, &HV = g_dims.HV, &FF = g_dims.FF,
                      &NH = g_dims.NH, &IDXD = g_dims.IDXD, &IDXQ = g_dims.IDXQ, &SFF = g_dims.SFF, &LR = g_dims.LR, &K = g_dims.K,
                      &NE = g_dims.NE;
->>>>>>> origin/main
 constexpr int64_t HC = 4;
 // staging holds the largest blob of the pack (a native pack's blobs differ per layer)
 inline int64_t MAXBLOB() { return (int64_t) basalt::kernels::cpu::expert_layout().max_blob; }

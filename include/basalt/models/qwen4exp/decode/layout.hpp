@@ -57,21 +57,6 @@ struct ModelGeometry {
     // MoE, on every layer
     int64_t n_expert = 512;   ///< 0: a dense model
     int64_t n_ff = 640;
-<<<<<<< HEAD
-    int64_t n_expert_used = 10;   ///< experts the router picks per token (`expert_used_count`; a dense model keeps the default, unused)
-    /// A dense model has no routed experts (`qwen4exp.expert_count` absent or 0): each layer's feed-forward is a gated MLP of width `n_ff`.
-    /// A MoE model's `n_ff` is its experts' (and the shared expert's) width.
-    bool dense() const { return n_expert == 0; }
-    int64_t ffn_width() const { return n_ff; }
-    bool norm_topk = true;         ///< the router's weights are renormalised to sum to one (`expert_weights_norm`)
-
-    bool gdn_gate_silu = false;    ///< the GDN output gate is silu(z); false: sigmoid(z) (`ssm.output_gate_activation`)
-
-    // per-layer embeddings (PLE): the layer it feeds, the table's row width and the id that ends a document
-    int64_t ple_layer = 1;
-    int64_t ple_dim = 160;
-    int64_t ple_eos = 248044;
-=======
     int64_t n_expert_used = 10;   ///< experts the router picks per token (`expert_used_count`)
 
     /// The router's picks are renormalised to sum to one (`expert_weights_norm`).
@@ -84,9 +69,11 @@ struct ModelGeometry {
     int64_t ple_dim = 160;
     int64_t ple_eos = 248044;
 
+    /// A dense model has no routed experts (`qwen4exp.expert_count` absent or 0): each layer's feed-forward is a gated MLP of width `n_ff`.
+    /// A MoE model's `n_ff` is its experts' (and the shared expert's) width.
     bool dense() const { return n_expert == 0; }
     int64_t ffn_width() const { return n_ff; }   ///< the width of the gated MLP a layer runs besides its routed experts
->>>>>>> origin/main
+
 
     int64_t hc_dim() const { return hc * n_embd; }
     /// `layer % qsa_interval == qsa_interval - 1` is full attention.  Derived, not a second list.

@@ -1,5 +1,5 @@
-<<<<<<< HEAD
-// Included once per built shape. Q4_NS and Q4_SHAPE are defined by the includer.
+// src/models/qwen4exp/prefill/kernels_body.inc - the prompt-chunk kernels of kernels.cu, included once per shape:
+// Q4_NS is the namespace the copy lives in and Q4_SHAPE the shape its constants come from (models/qwen4exp/shape.hpp).
 namespace Q4_NS {
 namespace {
 
@@ -7,15 +7,7 @@ constexpr int N = Q4_SHAPE.embd, HC = 4, D = N * HC, LR = Q4_SHAPE.lr;
 constexpr int HV = Q4_SHAPE.gdn_v, C = Q4_SHAPE.conv();
 constexpr int FF = Q4_SHAPE.ff, NH = Q4_SHAPE.heads, HD = 256;
 constexpr int GU = FF * 2, GU_CODE = N / 4, D_CODE = FF / 4, GU_SC = N / 64, D_SC = FF / 64;
-=======
-// src/models/qwen4exp/prefill/kernels_body.inc - the prompt-chunk kernels of kernels.cu, included once per shape:
-// Q4_NS is the namespace the copy lives in and Q4_SHAPE the shape its constants come from (models/qwen4exp/shape.hpp).
-namespace Q4_NS {
-namespace {
 
-constexpr int N = Q4_SHAPE.embd, HC = 4, D = N * HC, LR = Q4_SHAPE.lr, FF = Q4_SHAPE.ff, NH = Q4_SHAPE.heads;
-constexpr int HV = Q4_SHAPE.gdn_v, C = Q4_SHAPE.conv();
->>>>>>> origin/main
 
 __device__ __forceinline__ float warp_sum(float v) {
 #pragma unroll
@@ -408,11 +400,7 @@ __global__ void gdn_conv_hist_kernel(float* __restrict__ hist, const float* __re
 // ---------------------------------------------------------------- MoE
 template <int REG>
 __global__ void route_kernel(const float* __restrict__ logits, int32_t* __restrict__ ids, float* __restrict__ wout,
-<<<<<<< HEAD
                              int64_t T, int k, int do_norm) {
-=======
-                             int64_t T) {
->>>>>>> origin/main
     const int64_t t = (int64_t) blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5);
     if (t >= T) return;
     const int lane = threadIdx.x & 31;
@@ -431,11 +419,7 @@ __global__ void route_kernel(const float* __restrict__ logits, int32_t* __restri
 #pragma unroll
     for (int i = 0; i < REG; ++i) { v[i] *= rcp; if (isnan(v[i])) v[i] = -FLT_MAX; }
     float selected = 0.0f, selected_sum = 0.0f;
-<<<<<<< HEAD
     for (int rank = 0; rank < k; ++rank) {
-=======
-    for (int rank = 0; rank < 10; ++rank) {
->>>>>>> origin/main
         float best = v[0];
         int ex = lane;
 #pragma unroll
@@ -447,25 +431,16 @@ __global__ void route_kernel(const float* __restrict__ logits, int32_t* __restri
             if (ob > best || (ob == best && oi < ex)) { best = ob; ex = oi; }
         }
         if ((ex & 31) == lane) { v[ex / 32] = -INFINITY; selected_sum += best; }
-<<<<<<< HEAD
         if (lane == 0) ids[t * k + rank] = ex;
         if (rank == lane) selected = best;
     }
     selected_sum = fmaxf(warp_sum(selected_sum), 6.103515625e-5f);
     if (lane < k) wout[t * k + lane] = do_norm ? selected / selected_sum : selected;
-=======
-        if (lane == 0) ids[t * 10 + rank] = ex;
-        if (rank == lane) selected = best;
-    }
-    selected_sum = fmaxf(warp_sum(selected_sum), 6.103515625e-5f);
-    if (lane < 10) wout[t * 10 + lane] = selected / selected_sum;
->>>>>>> origin/main
 }
 // Pack blob: gate/up codes [1280][640 B], down codes [2560][160 B], gate/up scales [1280][40] f16, down scales [2560][10] f16
 template <bool HALF>
 __global__ void blob_dequant_kernel(const uint8_t* __restrict__ blob, uint16_t* __restrict__ gu16,
                                     uint16_t* __restrict__ d16) {
-<<<<<<< HEAD
     constexpr size_t O_D_CODES = (size_t) GU * GU_CODE, O_GU_SC = O_D_CODES + (size_t) N * D_CODE,
                      O_D_SC = O_GU_SC + (size_t) GU * GU_SC * 2;
     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;   // one thread per 4 weights (one code byte)
@@ -484,51 +459,21 @@ __global__ void blob_dequant_kernel(const uint8_t* __restrict__ blob, uint16_t* 
         const uint8_t* sp = blob + O_D_SC + (size_t) (row * D_SC + (byte * 4) / 64) * 2;
         const float d = __half2float(__ushort_as_half((uint16_t) (sp[0] | (sp[1] << 8))));
         uint16_t* o = d16 + row * FF + byte * 4;
-=======
-    constexpr size_t O_D_CODES = (size_t) 1280 * 640, O_GU_SC = O_D_CODES + (size_t) 2560 * 160,
-                     O_D_SC = O_GU_SC + (size_t) 1280 * 40 * 2;
-    const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;   // one thread per 4 weights (one code byte)
-    const int64_t n_gu = 1280LL * 640, n_d = 2560LL * 160;
-    if (i < n_gu) {
-        const int64_t row = i / 640, byte = i % 640;
-        const uint8_t c = blob[row * 640 + byte];
-        const uint8_t* sp = blob + O_GU_SC + (size_t) (row * 40 + (byte * 4) / 64) * 2;
-        const float d = __half2float(__ushort_as_half((uint16_t) (sp[0] | (sp[1] << 8))));
-        uint16_t* o = gu16 + row * 2560 + byte * 4;
-#pragma unroll
-        for (int k = 0; k < 4; ++k) { const float v = (float) (((c >> (2 * k)) & 3) - 1) * d; o[k] = HALF ? hf(v) : bf(v); }
-    } else if (i < n_gu + n_d) {
-        const int64_t j = i - n_gu, row = j / 160, byte = j % 160;
-        const uint8_t c = blob[O_D_CODES + row * 160 + byte];
-        const uint8_t* sp = blob + O_D_SC + (size_t) (row * 10 + (byte * 4) / 64) * 2;
-        const float d = __half2float(__ushort_as_half((uint16_t) (sp[0] | (sp[1] << 8))));
-        uint16_t* o = d16 + row * 640 + byte * 4;
->>>>>>> origin/main
 #pragma unroll
         for (int k = 0; k < 4; ++k) { const float v = (float) (((c >> (2 * k)) & 3) - 1) * d; o[k] = HALF ? hf(v) : bf(v); }
     }
 }
 __global__ void swiglu_il_kernel(const float* __restrict__ gu, uint16_t* __restrict__ h16, int64_t n) {
     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
-<<<<<<< HEAD
     if (i >= n * FF) return;
     const int64_t r = i / FF, k = i % FF;
     const float g = gu[r * GU + 2 * k], u = gu[r * GU + 2 * k + 1];
-=======
-    if (i >= n * 640) return;
-    const int64_t r = i / 640, k = i % 640;
-    const float g = gu[r * 1280 + 2 * k], u = gu[r * 1280 + 2 * k + 1];
->>>>>>> origin/main
     h16[i] = hf_sat(g / (1.0f + __expf(-g)) * u);
 }
 __global__ void swiglu_pair_kernel(const float* __restrict__ g, const float* __restrict__ u, uint16_t* __restrict__ h16,
                                    int64_t n) {
     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
-<<<<<<< HEAD
     if (i >= n * FF) return;
-=======
-    if (i >= n * 640) return;
->>>>>>> origin/main
     const float a = g[i];
     h16[i] = hf_sat(a / (1.0f + __expf(-a)) * u[i]);
 }
@@ -542,21 +487,14 @@ __global__ void gather_rows16_kernel(const uint16_t* __restrict__ x, const int32
 }
 __global__ void moe_combine_kernel(const float* __restrict__ Dm, const int32_t* __restrict__ slot,
                                    const float* __restrict__ w, const float* __restrict__ shared,
-<<<<<<< HEAD
                                    const float* __restrict__ sg, float* __restrict__ bo, int64_t T, int k) {
-=======
-                                   const float* __restrict__ sg, float* __restrict__ bo, int64_t T) {
->>>>>>> origin/main
     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= T * N) return;
     const int64_t t = i / N, d = i % N;
     float s = 0.0f;
-<<<<<<< HEAD
-    for (int r = 0; r < k; ++r) s = fmaf(w[t * k + r], Dm[(int64_t) slot[t * k + r] * N + d], s);
-=======
 #pragma unroll
-    for (int k = 0; k < 10; ++k) s = fmaf(w[t * 10 + k], Dm[(int64_t) slot[t * 10 + k] * N + d], s);
->>>>>>> origin/main
+    for (int r = 0; r < k; ++r) s = fmaf(w[t * k + r], Dm[(int64_t) slot[t * k + r] * N + d], s);
+
     bo[i] = s + shared[i] * sigm(sg[t]);
 }
 
@@ -596,28 +534,16 @@ __global__ void rope_kernel(float* __restrict__ x, int64_t heads, int64_t dim, i
 }
 __global__ void split_q_kernel(const float* __restrict__ qf, float* __restrict__ q, int64_t T) {
     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
-<<<<<<< HEAD
     if (i >= T * NH * HD) return;
     const int64_t t = i / (NH * HD), h = (i / HD) % NH, d = i % HD;
     q[i] = qf[t * NH * (2 * HD) + h * (2 * HD) + d];
-=======
-    if (i >= T * NH * 256) return;
-    const int64_t t = i / (NH * 256), h = (i / 256) % NH, d = i % 256;
-    q[i] = qf[t * NH * 512 + h * 512 + d];
->>>>>>> origin/main
 }
 __global__ void gate_attn_kernel(const float* __restrict__ a, const float* __restrict__ qf, uint16_t* __restrict__ o16,
                                  int64_t T) {
     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
-<<<<<<< HEAD
     if (i >= T * NH * HD) return;
     const int64_t t = i / (NH * HD), h = (i / HD) % NH, d = i % HD;
     o16[i] = hf(a[i] * (1.0f / (1.0f + expf(-qf[t * NH * (2 * HD) + h * (2 * HD) + HD + d]))));
-=======
-    if (i >= T * NH * 256) return;
-    const int64_t t = i / (NH * 256), h = (i / 256) % NH, d = i % 256;
-    o16[i] = hf(a[i] * (1.0f / (1.0f + expf(-qf[t * NH * 512 + h * 512 + 256 + d]))));
->>>>>>> origin/main
 }
 
 // one block per (token, kv head, 64-value group); 64 threads. KV streaming: the pool page only if the block is
@@ -775,7 +701,6 @@ void gdn_conv(float* history, const float* qkv, const float* conv_w, float* h, i
     }
     check("gdn_conv");
 }
-<<<<<<< HEAD
 void route(const float* logits, int32_t* ids, float* weights, int64_t T, int64_t n_expert, int k, bool norm,
            void* stream) {
     if (k < 1 || k > 10) {
@@ -793,15 +718,6 @@ void route(const float* logits, int32_t* ids, float* weights, int64_t T, int64_t
         basalt::log::error("basalt", "prefill route: unnormalised weights need 256 or 512 experts");
         std::abort();
     }
-=======
-void route(const float* logits, int32_t* ids, float* weights, int64_t T, int64_t n_expert, void* stream) {
-    if (n_expert == 512)
-        route_kernel<16><<<(unsigned) ((T + 7) / 8), 256, 0, (cudaStream_t) stream>>>(logits, ids, weights, T);
-    else if (n_expert == 256)
-        route_kernel<8><<<(unsigned) ((T + 7) / 8), 256, 0, (cudaStream_t) stream>>>(logits, ids, weights, T);
-    else
-        basalt::kernels::router_top10(logits, (int) T, (int) n_expert, 10, ids, weights, stream);
->>>>>>> origin/main
     check("route");
 }
 __global__ void route_count_kernel(const int32_t* __restrict__ ids, int64_t n, uint32_t* __restrict__ hist, int n_expert) {
@@ -815,36 +731,20 @@ void route_count(const int32_t* ids, int64_t n, uint32_t* hist, int n_expert, vo
     check("route_count");
 }
 void blob_dequant(const uint8_t* blob, uint16_t* gu16, uint16_t* down16, void* stream) {
-<<<<<<< HEAD
     blob_dequant_kernel<false><<<blocks_for((int64_t) GU * GU_CODE + (int64_t) N * D_CODE), 256, 0, (cudaStream_t) stream>>>(blob, gu16, down16);
     check("blob_dequant");
 }
 void blob_dequant_f16(const uint8_t* blob, uint16_t* gu16, uint16_t* down16, void* stream) {
     blob_dequant_kernel<true><<<blocks_for((int64_t) GU * GU_CODE + (int64_t) N * D_CODE), 256, 0, (cudaStream_t) stream>>>(blob, gu16, down16);
-=======
-    blob_dequant_kernel<false><<<blocks_for(1280LL * 640 + 2560LL * 160), 256, 0, (cudaStream_t) stream>>>(blob, gu16, down16);
-    check("blob_dequant");
-}
-void blob_dequant_f16(const uint8_t* blob, uint16_t* gu16, uint16_t* down16, void* stream) {
-    blob_dequant_kernel<true><<<blocks_for(1280LL * 640 + 2560LL * 160), 256, 0, (cudaStream_t) stream>>>(blob, gu16, down16);
->>>>>>> origin/main
     check("blob_dequant_f16");
 }
 void swiglu_interleaved(const float* gu, uint16_t* h16, int64_t n, void* stream) {
     if (n <= 0) return;
-<<<<<<< HEAD
     swiglu_il_kernel<<<blocks_for(n * FF), 256, 0, (cudaStream_t) stream>>>(gu, h16, n);
     check("swiglu_interleaved");
 }
 void swiglu_pair(const float* g, const float* u, uint16_t* h16, int64_t n, void* stream) {
     swiglu_pair_kernel<<<blocks_for(n * FF), 256, 0, (cudaStream_t) stream>>>(g, u, h16, n);
-=======
-    swiglu_il_kernel<<<blocks_for(n * 640), 256, 0, (cudaStream_t) stream>>>(gu, h16, n);
-    check("swiglu_interleaved");
-}
-void swiglu_pair(const float* g, const float* u, uint16_t* h16, int64_t n, void* stream) {
-    swiglu_pair_kernel<<<blocks_for(n * 640), 256, 0, (cudaStream_t) stream>>>(g, u, h16, n);
->>>>>>> origin/main
     check("swiglu_pair");
 }
 namespace {
@@ -878,13 +778,8 @@ void gather_rows16(const uint16_t* x16, const int32_t* src, uint16_t* dst16, int
     check("gather_rows16");
 }
 void moe_combine(const float* Dm, const int32_t* slot, const float* w, const float* shared, const float* sg, float* bo,
-<<<<<<< HEAD
                  int64_t T, int k, void* stream) {
     moe_combine_kernel<<<blocks_for(T * N), 256, 0, (cudaStream_t) stream>>>(Dm, slot, w, shared, sg, bo, T, k);
-=======
-                 int64_t T, void* stream) {
-    moe_combine_kernel<<<blocks_for(T * N), 256, 0, (cudaStream_t) stream>>>(Dm, slot, w, shared, sg, bo, T);
->>>>>>> origin/main
     check("moe_combine");
 }
 void rms_rows(float* x, const float* w, int64_t rows, int64_t cols, int64_t ld, float eps, void* stream) {
@@ -914,19 +809,11 @@ void rope(float* x, int64_t T, int64_t heads, int64_t dim, int64_t ld, int64_t p
     check("rope");
 }
 void split_q(const float* q_full, float* q, int64_t T, void* stream) {
-<<<<<<< HEAD
     split_q_kernel<<<blocks_for(T * NH * HD), 256, 0, (cudaStream_t) stream>>>(q_full, q, T);
     check("split_q");
 }
 void gate_attn(const float* attn, const float* q_full, uint16_t* out16, int64_t T, void* stream) {
     gate_attn_kernel<<<blocks_for(T * NH * HD), 256, 0, (cudaStream_t) stream>>>(attn, q_full, out16, T);
-=======
-    split_q_kernel<<<blocks_for(T * NH * 256), 256, 0, (cudaStream_t) stream>>>(q_full, q, T);
-    check("split_q");
-}
-void gate_attn(const float* attn, const float* q_full, uint16_t* out16, int64_t T, void* stream) {
-    gate_attn_kernel<<<blocks_for(T * NH * 256), 256, 0, (cudaStream_t) stream>>>(attn, q_full, out16, T);
->>>>>>> origin/main
     check("gate_attn");
 }
 

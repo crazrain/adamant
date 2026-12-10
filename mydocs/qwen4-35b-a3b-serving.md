@@ -5,11 +5,8 @@
 
 원문 근거: basalt `main` = `dd47fbf9`, adamant `main` = `f017f761`, 포크 지점 `d2480d12`.
 
-<<<<<<< HEAD
 출력 품질 문제의 원인과 수리는 [Qwen4 품질: 채팅 프로토콜 선언 결함](qwen4-35b-a3b-quality.md).
 
-=======
->>>>>>> origin/main
 ## 결론
 
 | 항목 | 판정 |
@@ -261,7 +258,6 @@ basalt의 커밋 단위 그대로. 폭이 다른 커널 가족은 아직 adamant
 - kMoe(2048)의 256-폭 indexer scorer: adamant의 indexer는 128폭 사본만 있다. 2048 팩의 indexer 폭이 256이면 게이트가 배정 전에 거부한다.
 - fp4 KV, video 경로: adamant에 해당 모드/입력이 없다.
 
-<<<<<<< HEAD
 ## 붕괴의 원인: PLE 해시 상수 (2026-12-06)
 
 증상은 생성 시작 후 토큰 반복(`thinking repeated one token 256 times`, `!` 더미)이고 spec 0/8·그리디 모두 동일했다.
@@ -288,10 +284,6 @@ Swift(Flash-Next) 팩 실측: `head_offsets`가 하드코딩본과 완전 동일
 ## 관련 문서
 
 - [perf-bench-20261128](perf-bench-20261128.md) — 리저브·컨텍스트 A/B와 엘라스틱 KV 기전
-=======
-## 관련 문서
-
->>>>>>> origin/main
 - [perf-priorities-20261123](perf-priorities-20261123.md) — 19항목 우선순위와 채택/거부 판정
 - [upstream-porting-plan](upstream-porting-plan.md) · [upstream-triage-20261123](upstream-triage-20261123.md)
 - basalt 쪽 원문: `docs/models/qwen4-35b-a3b.md`, `docs/models/qwen4-moe.md`,
