@@ -4,6 +4,7 @@
 //        hy4flash_dfly_real --pack PACK.basalt DFLY.safetensors: the pack's dfly section as the loader places it, byte for byte against the file
 #include "basalt/core/device_copy.hpp"
 #include "basalt/core/loader.hpp"
+#include "basalt/log.hpp"
 #include "basalt/platform/file.hpp"
 #include "models/hy4flash/dfly.hpp"
 #include "models/hy4flash/pack.hpp"
@@ -79,15 +80,15 @@ float bf(uint16_t b) {
 static int check_pack(const std::string& pack_path, const std::string& dfly_path) {
     basalt::models::hy4flash::Pack pack;
     std::string err;
-    if (!basalt::models::hy4flash::open_pack(pack_path, pack, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+    if (!basalt::models::hy4flash::open_pack(pack_path, pack, err)) { basalt::log::error("basalt hy4flash", "%s", err.c_str()); return 1; }
     cudaFree(nullptr);
     basalt::core::LoadPlan plan;
     const int fd = basalt::platform::open_fd_utf8(pack_path);
     std::unique_ptr<DflyWeights> w;
     const basalt::model::Result r = dfly_plan(pack, plan, plan.file_fd(fd), 0, w);
-    if (!r.ok() || !w) { std::fprintf(stderr, "dfly_plan: %s\n", r.message.c_str()); return 1; }
+    if (!r.ok() || !w) { basalt::log::error("basalt hy4flash", "dfly_plan: %s", r.message.c_str()); return 1; }
     basalt::core::Loader loader(8);
-    if (!loader.prepare({0}, err) || !loader.run(plan, err)) { std::fprintf(stderr, "load: %s\n", err.c_str()); return 1; }
+    if (!loader.prepare({0}, err) || !loader.run(plan, err)) { basalt::log::error("basalt hy4flash", "load: %s", err.c_str()); return 1; }
     cudaDeviceSynchronize();
     St dfly;
     open_st(dfly_path, dfly, "model.dfly_layers.");
@@ -118,7 +119,7 @@ static int check_pack(const std::string& pack_path, const std::string& dfly_path
 
 int main(int argc, char** argv) {
     if (argc < 4) {
-        std::fprintf(stderr, "usage: %s DIR DFLY.safetensors DENSE.safetensors\n       %s --pack PACK DFLY.safetensors\n", argv[0], argv[0]);
+        basalt::log::raw("usage: %s DIR DFLY.safetensors DENSE.safetensors\n       %s --pack PACK DFLY.safetensors\n", argv[0], argv[0]);
         return 2;
     }
     if (std::string(argv[1]) == "--pack") return check_pack(argv[2], argv[3]);
@@ -131,9 +132,9 @@ int main(int argc, char** argv) {
     d.layers = 5; d.vocab = 120832; d.mask_id = 120009; d.rms_eps = 1e-5f; d.rope_base = 1e7f; d.topk = 2048;
     d.kv_layers = d.idx_layers = {25, 29, 33, 37, 41};
     std::string err;
-    if (!dfly_check_shapes(dfly.t, d, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+    if (!dfly_check_shapes(dfly.t, d, err)) { basalt::log::error("basalt hy4flash", "%s", err.c_str()); return 1; }
     DflyWeights w;
-    if (!w.allocate(d, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+    if (!w.allocate(d, err)) { basalt::log::error("basalt hy4flash", "%s", err.c_str()); return 1; }
     for (const DflySpec& s : dfly_specs(d)) {
         const DflyTensor& t = dfly.t.at(s.name);
         const std::vector<uint8_t> raw = read_at(dfly_path, t.offset, t.bytes);
@@ -198,19 +199,19 @@ int main(int argc, char** argv) {
         return !raw.empty();
     };
     auto run = DflyRunner::create(env, err);
-    if (!run) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+    if (!run) { basalt::log::error("basalt hy4flash", "%s", err.c_str()); return 1; }
     std::vector<const void*> caches(dkv.begin(), dkv.end());
     int bad = 0;
     cudaStream_t st = nullptr;
     if (argc > 4 && std::string(argv[4]) == "stream") cudaStreamCreateWithFlags(&st, cudaStreamNonBlocking);   // as the session's
     for (int rep = 0; rep < 3; ++rep) {
         const auto t0 = std::chrono::steady_clock::now();
-        if (!run->begin(anchor, T, n, *tap, 0, caches.data(), st, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+        if (!run->begin(anchor, T, n, *tap, 0, caches.data(), st, err)) { basalt::log::error("basalt hy4flash", "%s", err.c_str()); return 1; }
         const auto t1 = std::chrono::steady_clock::now();
         int32_t tok[8];
         float conf[8];
         int made = 0;
-        if (!run->finish(tok, conf, made, st, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+        if (!run->finish(tok, conf, made, st, err)) { basalt::log::error("basalt hy4flash", "%s", err.c_str()); return 1; }
         const auto t2 = std::chrono::steady_clock::now();
         if (rep < 2) continue;
         std::printf("block %.2f ms (enqueue), heads %.2f ms\n", std::chrono::duration<double, std::milli>(t1 - t0).count(),
