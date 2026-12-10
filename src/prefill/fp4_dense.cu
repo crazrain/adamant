@@ -60,22 +60,39 @@ __device__ __forceinline__ void mbar_init(uint64_t* b, uint32_t n) {
     asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;" ::"r"(smem_addr(b)), "r"(n) : "memory");
 }
 __device__ __forceinline__ void mbar_wait(uint64_t* b, uint32_t phase) {
+#if __CUDA_ARCH__ >= 900
     asm volatile("{\n.reg .pred done;\nwait_loop_%=:\n"
                  "mbarrier.try_wait.parity.shared::cta.b64 done, [%0], %1, %2;\n"
                  "@done bra wait_done_%=;\nbra wait_loop_%=;\nwait_done_%=:\n}\n"
                  :
                  : "r"(smem_addr(b)), "r"(phase), "r"(0x989680u)
                  : "memory");
+#else
+    // Ada: the counter's completed-phase parity, one behind the counter itself
+    const unsigned target = phase ^ 1U;
+    asm volatile("{\n.reg .pred done;\n.reg .b32 parity;\n.reg .b32 v;\nwait_loop_%=:\n"
+                 "ld.acquire.cta.shared.b32 v, [%0];\nand.b32 parity, v, 1;\n"
+                 "setp.eq.b32 done, parity, %1;\n@done bra wait_done_%=;\nbra wait_loop_%=;\nwait_done_%=:\n}\n"
+                 ::"r"(smem_addr(b)), "r"(target) : "memory");
+#endif
 }
 __device__ __forceinline__ void mbar_arrive(uint64_t* b) {
     asm volatile("mbarrier.arrive.shared::cta.b64 _, [%0];" ::"r"(smem_addr(b)) : "memory");
 }
 __device__ __forceinline__ void mbar_expect_tx(uint64_t* b, uint32_t bytes) {
+#if __CUDA_ARCH__ >= 900
     asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(smem_addr(b)), "r"(bytes) : "memory");
+#else
+    (void) b; (void) bytes;
+#endif
 }
 // Each thread that read a stage with generic-proxy loads orders them before the async-proxy refill (the empty arrive
-// alone orders them only against generic writes).
-__device__ __forceinline__ void fence_reads_before_refill() { asm volatile("fence.proxy.async.shared::cta;" ::: "memory"); }
+// alone orders them only against generic writes). Ada's producer waits its copies before the refill, so nothing to order.
+__device__ __forceinline__ void fence_reads_before_refill() {
+#if __CUDA_ARCH__ >= 900
+    asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
+#endif
+}
 
 __device__ __forceinline__ void tma_load_2d(void* dst, const CUtensorMap* map, int c0, int c1, uint64_t* bar) {
     asm volatile("cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
@@ -120,6 +137,50 @@ __device__ __forceinline__ void mma_fp4(float* c, const unsigned* a, unsigned b0
                  : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1), "r"(sfa), "h"(kId), "h"(kId),
                    "r"(sfb), "h"(kId), "h"(kId));
+}
+
+// Ada: the same products without the block-scaled MMA.  A byte's two E2M1 codes decode to f16 exactly (at most a sign,
+// a 3-bit exponent bias shift and one mantissa bit), so one prmt pair picks the magnitudes and a lop3 applies the
+// signs; the code times its UE4M3 scale is exact in f16 too, which is what the MMA multiplies.
+__device__ __forceinline__ __half2 dec_e2m1(unsigned byte) {
+    const unsigned lo = byte & 0xfu, hi = byte >> 4u;
+    const unsigned al = (lo & 7u) < 4u ? (lo & 7u) * 2u : (lo & 7u) * 2u - 8u;
+    const unsigned ah = (hi & 7u) < 4u ? (hi & 7u) * 2u : (hi & 7u) * 2u - 8u;
+    const unsigned sel = al | ((al + 1u) << 8) | (ah << 16) | ((ah + 1u) << 24);
+    constexpr unsigned mA0 = 0x38000000u, mA1 = 0x3E003C00u;   // 0, 0.5, 1, 1.5
+    constexpr unsigned mB0 = 0x42004000u, mB1 = 0x46004400u;   // 2, 3, 4, 6
+    unsigned x, y;
+    asm("prmt.b32 %0, %1, %2, %3;" : "=r"(x) : "r"(mA0), "r"(mA1), "r"(sel));
+    asm("prmt.b32 %0, %1, %2, %3;" : "=r"(y) : "r"(mB0), "r"(mB1), "r"(sel));
+    const unsigned pick = ((lo & 8u) ? 0x00000003u : 0u) | ((hi & 8u) ? 0x00030000u : 0u);
+    unsigned r;
+    asm("lop3.b32 %0, %1, %2, %3, 0xCA;" : "=r"(r) : "r"(x), "r"(y), "r"(pick));   // (x & ~pick) | (y & pick)
+    r ^= ((lo & 8u) << 12) | ((hi & 8u) << 28);
+    __half2 h;
+    *reinterpret_cast<unsigned*>(&h) = r;
+    return h;
+}
+
+// A UE4M3 scale byte broadcast to a pair
+__device__ __forceinline__ __half2 splat_ue4m3(unsigned byte) {
+    const __half h = __half(__nv_cvt_fp8_to_halfraw((uint8_t)byte, __NV_E4M3));
+    return __halves2half2(h, h);
+}
+
+// the E2M1 code of a value, round-to-nearest-even on the grid (saturation to 6, the sign kept)
+__device__ __forceinline__ unsigned code_e2m1(float x) {
+    const float a = fabsf(x);
+    const unsigned c = a <= 0.25f ? 0u : a < 0.75f ? 1u : a <= 1.25f ? 2u : a < 1.75f ? 3u
+                   : a <= 2.5f ? 4u : a < 3.5f ? 5u : a <= 5.0f ? 6u : 7u;
+    return c | (signbit(x) ? 8u : 0u);
+}
+
+__device__ __forceinline__ void mma_f16(float* c, __half2 a0, __half2 a1, __half2 a2, __half2 a3, __half2 b0,
+                                        __half2 b1) {
+    asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\n"
+                 : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
+                 : "r"(*(unsigned*)&a0), "r"(*(unsigned*)&a1), "r"(*(unsigned*)&a2), "r"(*(unsigned*)&a3),
+                   "r"(*(unsigned*)&b0), "r"(*(unsigned*)&b1));
 }
 
 // A tensor map as a kernel argument: the descriptor type is aligned more strictly than the hardware needs on newer
@@ -185,8 +246,9 @@ __global__ __launch_bounds__(kThreads, 1) void kernel(const __grid_constant__ Pa
                                          reinterpret_cast<const CUtensorMap*>(&p.b_codes[1])};
     const CUtensorMap* b_scales_map[2] = {reinterpret_cast<const CUtensorMap*>(&p.b_scales[0]),
                                           reinterpret_cast<const CUtensorMap*>(&p.b_scales[1])};
-    // BF16 outputs go through the block's tile: `rows_out` rows of 256 tokens, in slabs
-    constexpr bool staged = SWIGLU || BF;
+    // BF16 outputs go through the block's tile: `rows_out` rows of 256 tokens, in slabs.  Pre-Hopper has no TMA: the
+    // BF16 and SwiGLU epilogues write global rows directly.
+    constexpr bool staged = (SWIGLU || BF) && (__CUDA_ARCH__ >= 900);
     constexpr int rows_out = SWIGLU ? kBR / 2 : kBR;
     constexpr int slabs = rows_out / kSlabRows;
     const CUtensorMap* out_map = reinterpret_cast<const CUtensorMap*>(&p.out);
@@ -207,19 +269,26 @@ __global__ __launch_bounds__(kThreads, 1) void kernel(const __grid_constant__ Pa
         }
         mbar_init(&sh.tile_in, 1);
         mbar_init(&sh.tile_out, kConsumerWarps);
+#if __CUDA_ARCH__ >= 900
         asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+#else
+        asm volatile("fence.acq_rel.cta;" ::: "memory");
+#endif
     }
     __syncthreads();
 
     if (threadIdx.x < kProducerThreads) {
+#if __CUDA_ARCH__ >= 900
         asm volatile("setmaxnreg.dec.sync.aligned.u32 40;" ::: "memory");
         if (threadIdx.x >= 32) return;
+#endif
         // the producer warp: every lane keeps the ring's pace (so the lanes can each do a share of the copies and
         // prefetches below), the first lane issues the tensor copies
         const bool lead = threadIdx.x == 0;
         const auto issue = [&](int kt) {
             const int stage = kt % kStages;
             mbar_wait(&sh.empty[stage], 1u ^ ((kt / kStages) & 1u));
+#if __CUDA_ARCH__ >= 900
             if (lead) {
                 constexpr uint32_t kScaleBytes = kScaleTileBytes;
                 constexpr uint32_t kTx = kBT * 64 + kBR * 64 + kScaleBytes + branches * kBR * kK64 * 4;
@@ -241,6 +310,47 @@ __global__ __launch_bounds__(kThreads, 1) void kernel(const __grid_constant__ Pa
                     tma_load_2d(sh.b_scales[stage][b], b_scales_map[b], 0, scale_row, &sh.full[stage]);
                 }
             }
+#else
+            // Ada: no tensor copies; the producer warps move the stage with cp.async, 16-byte pieces a thread,
+            // landing on the 64-byte swizzle the consumers' reads use
+            const int tid = (int) threadIdx.x;
+            const uint8_t* ab = reinterpret_cast<const uint8_t*>(p.a_codes.w[0]);
+            const int64_t astride = K / 2;
+            for (int r = tid; r < kBT; r += kProducerThreads) {
+                const uint8_t* src = ab + (int64_t)(token_begin + r) * astride + kt * 64;
+                uint8_t* row = sh.a_codes[stage] + r * 64;
+#pragma unroll
+                for (int c = 0; c < 4; ++c)
+                    cp16z(row + ((c ^ ((r >> 1) & 3)) << 4), src + c * 16, 16);
+            }
+#pragma unroll 1
+            for (int r = tid; r < kBR; r += kProducerThreads) {
+                const int b = r / loaded_rows;
+                const uint8_t* wb = reinterpret_cast<const uint8_t*>(p.b_codes[b].w[0]);
+                const uint8_t* src = wb + (int64_t)(row_begin + r) * astride + kt * 64;
+                uint8_t* row = sh.b_codes[stage] + r * 64;
+#pragma unroll
+                for (int c = 0; c < 4; ++c)
+                    cp16z(row + ((c ^ ((r >> 1) & 3)) << 4), src + c * 16, 16);
+            }
+            if ((kt & 1) == 0) {
+                const int scale_tile = tok_tile * (K / 256) + kt / 2;
+                const uint8_t* as = reinterpret_cast<const uint8_t*>(p.a_scales.w[0]) + (int64_t)scale_tile * kScaleTileBytes;
+                uint8_t* dst = reinterpret_cast<uint8_t*>(sh.a_scale4[(kt / 2) % kScaleSlots]);
+                for (int j = tid; j < kScaleTileBytes / 16; j += kProducerThreads) cp16z(dst + j * 16, as + j * 16, 16);
+            }
+#pragma unroll
+            for (int b = 0; b < branches; ++b) {
+                const int scale_row = ((row_begin / 128) * (K / 64) + kt * kK64) * 32;
+                const uint8_t* bs = reinterpret_cast<const uint8_t*>(p.b_scales[b].w[0]) + (int64_t)scale_row * 16;
+                uint8_t* dst = sh.b_scales[stage][b];
+                for (int j = tid; j < kBR * kK64 * 4 / 16; j += kProducerThreads) cp16z(dst + j * 16, bs + j * 16, 16);
+            }
+            asm volatile("cp.async.commit_group;" ::: "memory");
+            asm volatile("cp.async.wait_group 0;" ::: "memory");
+            asm volatile("bar.sync 1, %0;" ::"n"(kProducerThreads) : "memory");
+            if (lead) mbar_arrive(&sh.full[stage]);
+#endif
         };
         const int first = min(kStages, ktiles);   // the ring's first fill waits for no stage
 #pragma unroll 1
@@ -295,7 +405,9 @@ __global__ __launch_bounds__(kThreads, 1) void kernel(const __grid_constant__ Pa
         return;
     }
 
+#if __CUDA_ARCH__ >= 900
     asm volatile("setmaxnreg.inc.sync.aligned.u32 232;" ::: "memory");
+#endif
     const int ct = (int) threadIdx.x - kProducerThreads;
     const int lane = ct & 31, warp = ct >> 5;
     const int warp_m = warp >> 1, warp_n = warp & 1;   // token quarter, row half
@@ -318,6 +430,7 @@ __global__ __launch_bounds__(kThreads, 1) void kernel(const __grid_constant__ Pa
             mbar_wait(&sh.full[stage], (kt / kStages) & 1u);
 #pragma unroll
             for (int k64 = 0; k64 < kK64; ++k64) {
+#if __CUDA_ARCH__ >= 900
                 unsigned af[kMmaTokens][4], bf[kMmaRows][2], asc[kMmaTokens], bsc[kMmaRows];
 #pragma unroll
                 for (int mm = 0; mm < kMmaTokens; ++mm) {
@@ -348,6 +461,49 @@ __global__ __launch_bounds__(kThreads, 1) void kernel(const __grid_constant__ Pa
 #pragma unroll
                     for (int mn = 0; mn < kMmaRows; ++mn) mma_fp4(acc[mm][mn], af[mm], bf[mn][0], bf[mn][1], asc[mm], bsc[mn]);
                 }
+#else
+                // Ada: a 16-value group per MMA.  A thread's pair of values (2c, 2c+1) of a group is one code byte,
+                // its pair of values +8 is the byte 4 on; the group's scale multiplies in f16, exact.
+                const int c = lane & 3, grow = lane >> 2;
+                const int widx = (kt & 1) * kK64 + k64;
+                const int sslot = (kt / 2) % kScaleSlots;
+#pragma unroll
+                for (int gg = 0; gg < 2; ++gg) {   // the two 16-value groups of this 32-byte step
+                    const int lb = k64 * 32 + gg * 16 + c * 2;
+#pragma unroll
+                    for (int mm = 0; mm < kMmaTokens; ++mm) {
+                        if (mm >= decltype(live)::value) continue;
+                        const int r1 = warp_m * kWarpTokens + mm * 16 + grow, r2 = r1 + 8;
+                        const int p1 = ((lb >> 4) ^ ((r1 >> 1) & 3)) * 16 + (lb & 15);
+                        const int p2 = ((lb >> 4) ^ ((r2 >> 1) & 3)) * 16 + (lb & 15);
+                        const uint16_t* a1 = reinterpret_cast<const uint16_t*>(sh.a_codes[stage] + r1 * 64 + p1);
+                        const uint16_t* a2 = reinterpret_cast<const uint16_t*>(sh.a_codes[stage] + r2 * 64 + p2);
+                        const int sw1 = (int)sh.a_scale4[sslot][r1 * 4 + widx], sw2 = (int)sh.a_scale4[sslot][r2 * 4 + widx];
+#pragma unroll
+                        for (int mn = 0; mn < kMmaRows; ++mn) {
+                            constexpr int per_branch = kMmaRows / branches;
+                            const int branch = mn / per_branch, fragment = mn % per_branch;
+                            const int prow = warp_n * (kWarpRows / branches) + fragment * 8;
+                            const int brow = branch * loaded_rows + prow + grow;
+                            const int pb = ((lb >> 4) ^ ((brow >> 1) & 3)) * 16 + (lb & 15);
+                            const uint16_t* bp = reinterpret_cast<const uint16_t*>(sh.b_codes[stage] + brow * 64 + pb);
+                            const int srow = (row_begin & 127) + prow + grow;
+                            const uint8_t* sbp = sh.b_scales[stage][branch] + (k64 * 32 + (srow & 31)) * 16 +
+                                                 (srow >> 5) * 4 + (kt & 1) * 4;
+                            const __half2 sa1 = splat_ue4m3((unsigned)((sw1 >> (16 * gg)) & 0xffu));
+                            const __half2 sa2 = splat_ue4m3((unsigned)((sw2 >> (16 * gg)) & 0xffu));
+                            const __half2 sb = splat_ue4m3(sbp[2 * gg]);
+                            mma_f16(acc[mm][mn],
+                                    __hmul2(dec_e2m1(a1[4 * gg] & 0xffu), sa1),
+                                    __hmul2(dec_e2m1(a2[4 * gg] & 0xffu), sa2),
+                                    __hmul2(dec_e2m1(a1[4 * gg + 2] & 0xffu), sa1),
+                                    __hmul2(dec_e2m1(a2[4 * gg + 2] & 0xffu), sa2),
+                                    __hmul2(dec_e2m1(bp[4 * gg] & 0xffu), sb),
+                                    __hmul2(dec_e2m1(bp[4 * gg + 2] & 0xffu), sb));
+                        }
+                    }
+                }
+#endif
             }
             fence_reads_before_refill();
             __syncwarp();
@@ -450,6 +606,44 @@ __global__ __launch_bounds__(kThreads, 1) void kernel(const __grid_constant__ Pa
                 const int t = token_begin + warp_m * kWarpTokens + mm * 16 + (lane >> 2) + 8 * h;
                 if (t >= p.tokens) continue;
                 const float g = p.gs[t];
+                if constexpr (SWIGLU) {   // the block's 64 H columns, the warps' row halves side by side
+                    __nv_bfloat16* out = p.hdst + (int64_t) t * p.ld;
+                    const float ag = __fmul_rn(g, s0), au = __fmul_rn(g, s1);
+                    float m = 0.0f;
+#pragma unroll
+                    for (int f = 0; f < 4; ++f) {
+                        const int col = row_begin + warp_n * (loaded_rows / 2) + f * 8 + 2 * (lane & 3);
+                        const float v0 = __fmul_rn(kernels::silu_quotient(__fmul_rn(acc[mm][f][2 * h], ag)),
+                                                   __fmul_rn(acc[mm][f + 4][2 * h], au));
+                        const float v1 = __fmul_rn(kernels::silu_quotient(__fmul_rn(acc[mm][f][2 * h + 1], ag)),
+                                                   __fmul_rn(acc[mm][f + 4][2 * h + 1], au));
+                        const __nv_bfloat162 hv = __floats2bfloat162_rn(v0, v1);
+                        m = fmaxf(m, fmaxf(fabsf(__low2float(hv)), fabsf(__high2float(hv))));
+                        *reinterpret_cast<__nv_bfloat162*>(out + col) = hv;
+                    }
+                    if (p.amax) {   // the token's largest |value|: the four lanes, then one atomic
+                        float mx = m;
+                        mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, 1));
+                        mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, 2));
+                        if ((lane & 3) == 0) atomicMax(reinterpret_cast<int*>(p.amax + t), __float_as_int(mx));
+                    }
+                } else if constexpr (BF) {   // Ada: BF16 rows written straight out, the add widening in fp32
+                    __nv_bfloat16* out = reinterpret_cast<__nv_bfloat16*>(p.dst) + (int64_t) t * p.ld;
+                    const float alpha = __fmul_rn(g, s0);
+                    const int r0 = row_begin + warp_n * kWarpRows + 2 * (lane & 3);
+                    float2 res[kMmaRows];
+                    if constexpr (ADD) {
+#pragma unroll
+                        for (int f = 0; f < kMmaRows; ++f)
+                            res[f] = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(out + r0 + 8 * f));
+                    }
+#pragma unroll
+                    for (int f = 0; f < kMmaRows; ++f) {
+                        float2 v = make_float2(__fmul_rn(acc[mm][f][2 * h], alpha), __fmul_rn(acc[mm][f][2 * h + 1], alpha));
+                        if constexpr (ADD) v = make_float2(__fadd_rn(res[f].x, v.x), __fadd_rn(res[f].y, v.y));
+                        *reinterpret_cast<__nv_bfloat162*>(out + r0 + 8 * f) = __floats2bfloat162_rn(v.x, v.y);
+                    }
+                } else {
                 float* out = p.dst + (int64_t) t * p.ld;
                 const float alpha = __fmul_rn(g, s0);
                 const int r0 = row_begin + warp_n * kWarpRows + 2 * (lane & 3);
@@ -463,6 +657,7 @@ __global__ __launch_bounds__(kThreads, 1) void kernel(const __grid_constant__ Pa
                     float2 v = make_float2(__fmul_rn(acc[mm][f][2 * h], alpha), __fmul_rn(acc[mm][f][2 * h + 1], alpha));
                     if constexpr (ADD) v = make_float2(__fadd_rn(res[f].x, v.x), __fadd_rn(res[f].y, v.y));
                     *reinterpret_cast<float2*>(out + r0 + 8 * f) = v;
+                }
                 }
             }
     }
@@ -571,9 +766,13 @@ __global__ void quantize_kernel(const In* __restrict__ x, uint8_t* __restrict__ 
         uint32_t w[2] = {0, 0};
 #pragma unroll
         for (int j = 0; j < 8; ++j) {
-            unsigned short c;
+            unsigned c;
+#if __CUDA_ARCH__ >= 1000
             asm("{ .reg .b8 t; cvt.rn.satfinite.e2m1x2.f32 t, %2, %1; cvt.u16.u8 %0, t; }"
                 : "=h"(c) : "f"(v[2 * j] * inv), "f"(v[2 * j + 1] * inv));   // the first source is the high nibble
+#else
+            c = code_e2m1(v[2 * j] * inv) | (code_e2m1(v[2 * j + 1] * inv) << 4);
+#endif
             w[j >> 2] |= (uint32_t) (c & 0xff) << (8 * (j & 3));
         }
         *reinterpret_cast<uint2*>(codes + r * (cols / 2) + 8 * b) = make_uint2(w[0], w[1]);
@@ -637,20 +836,29 @@ template <bool SWIGLU, bool ADD, bool BF = false> void launch(Params p, const vo
     }
     const uint8_t* a = (const uint8_t*) act;
     const int64_t code_bytes = tokens * (K / 2);
-    p.a_codes = map_2d(a, K / 2, tokens, K / 2, 64, kBT, CU_TENSOR_MAP_SWIZZLE_64B, CU_TENSOR_MAP_L2_PROMOTION_NONE, "activation codes");
-    p.a_scales = map_2d(a + code_bytes, 256, padded(tokens) / kBT * (K / 256) * 16, 256, 256, 16,
-                        CU_TENSOR_MAP_SWIZZLE_NONE, CU_TENSOR_MAP_L2_PROMOTION_NONE, "activation scales");
-    const void* w[2] = {w0, w1};
-    for (int b = 0; b < (SWIGLU ? 2 : 1); ++b) {
-        const uint8_t* wb = (const uint8_t*) w[b];
-        p.b_codes[b] = map_2d(wb, K / 2, rows, K / 2, 64, loaded_rows, CU_TENSOR_MAP_SWIZZLE_64B, CU_TENSOR_MAP_L2_PROMOTION_L2_128B, "weight codes");
-        p.b_scales[b] = map_2d(wb + rows * K / 2, 16, (uint64_t) rows * K / 256, 16, 16, 64, CU_TENSOR_MAP_SWIZZLE_NONE,
-                               CU_TENSOR_MAP_L2_PROMOTION_NONE, "weight scales");
-    }
-    if constexpr (SWIGLU || BF) {   // the BF16 rows a block's tile is stored to (and, for the add, loaded from)
-        const void* out = SWIGLU ? (const void*) p.hdst : (const void*) p.dst;
-        p.out = map_2d(out, (uint64_t) rows, (uint64_t) tokens, (uint64_t) p.ld * 2, kSlabRows, kBT, CU_TENSOR_MAP_SWIZZLE_128B,
-                       CU_TENSOR_MAP_L2_PROMOTION_NONE, "output rows", CU_TENSOR_MAP_DATA_TYPE_UINT16);
+    static const bool ada = [] {
+        int d = 0;
+        cudaGetDevice(&d);
+        cudaDeviceProp prop{};
+        cudaGetDeviceProperties(&prop, d);
+        return prop.major < 9;
+    }();
+    if (!ada) {
+        p.a_codes = map_2d(a, K / 2, tokens, K / 2, 64, kBT, CU_TENSOR_MAP_SWIZZLE_64B, CU_TENSOR_MAP_L2_PROMOTION_NONE, "activation codes");
+        p.a_scales = map_2d(a + code_bytes, 256, padded(tokens) / kBT * (K / 256) * 16, 256, 256, 16,
+                            CU_TENSOR_MAP_SWIZZLE_NONE, CU_TENSOR_MAP_L2_PROMOTION_NONE, "activation scales");
+        const void* w[2] = {w0, w1};
+        for (int b = 0; b < (SWIGLU ? 2 : 1); ++b) {
+            const uint8_t* wb = (const uint8_t*) w[b];
+            p.b_codes[b] = map_2d(wb, K / 2, rows, K / 2, 64, loaded_rows, CU_TENSOR_MAP_SWIZZLE_64B, CU_TENSOR_MAP_L2_PROMOTION_L2_128B, "weight codes");
+            p.b_scales[b] = map_2d(wb + rows * K / 2, 16, (uint64_t) rows * K / 256, 16, 16, 64, CU_TENSOR_MAP_SWIZZLE_NONE,
+                                   CU_TENSOR_MAP_L2_PROMOTION_NONE, "weight scales");
+        }
+        if constexpr (SWIGLU || BF) {   // the BF16 rows a block's tile is stored to (and, for the add, loaded from)
+            const void* out = SWIGLU ? (const void*) p.hdst : (const void*) p.dst;
+            p.out = map_2d(out, (uint64_t) rows, (uint64_t) tokens, (uint64_t) p.ld * 2, kSlabRows, kBT, CU_TENSOR_MAP_SWIZZLE_128B,
+                           CU_TENSOR_MAP_L2_PROMOTION_NONE, "output rows", CU_TENSOR_MAP_DATA_TYPE_UINT16);
+        }
     }
     p.K = (int) K;
     p.tokens = (int) tokens;

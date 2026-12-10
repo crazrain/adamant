@@ -54,11 +54,25 @@ __device__ __forceinline__ void ldmatrix_x4(unsigned& r0, unsigned& r1, unsigned
 __device__ __forceinline__ void mma_fp4(float* c, const unsigned* a, unsigned b0, unsigned b1, unsigned sfa,
                                         unsigned sfb) {
     constexpr unsigned short kId = 0;
+#if __CUDA_ARCH__ >= 900
     asm volatile("mma.sync.aligned.kind::mxf4nvf4.block_scale.scale_vec::4X.m16n8k64.row.col.f32.e2m1.e2m1.f32.ue4m3 "
                  "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3}, {%10}, {%11,%12}, {%13}, {%14,%15};\n"
                  : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1), "r"(sfa), "h"(kId), "h"(kId),
                    "r"(sfb), "h"(kId), "h"(kId));
+#else
+    // Ada: dequant both operands to half, each half times its group's scale, then an m16n8k16 mma per group
+    const int alane = (int) threadIdx.x & 31;
+    unsigned bh[4], ah[16];
+    deq_b(b0, b1, sfb, alane, bh);
+    deq_a(a, sfa, alane, ah);
+#pragma unroll
+    for (int g = 0; g < 4; ++g)
+        asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+                     : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
+                     : "r"(ah[4 * g]), "r"(ah[4 * g + 1]), "r"(ah[4 * g + 2]), "r"(ah[4 * g + 3]),
+                       "r"(bh[2 * (g >> 1)]), "r"(bh[2 * (g >> 1) + 1]));
+#endif
 }
 
 __device__ __forceinline__ void cp_async8(void* dst, const void* src) {
@@ -73,6 +87,64 @@ template <int N> __device__ __forceinline__ void cp_wait() { asm volatile("cp.as
 // the byte of a 64-byte tile row holding logical byte lb of row rr: the four 16-byte chunks rotate with the row so
 // that eight rows of an ldmatrix read different banks
 __device__ __forceinline__ int swz(int rr, int lb) { return (((lb >> 4) ^ ((rr >> 1) & 3)) << 4) + (lb & 15); }
+
+// ---- Ada dequant: the block-scaled mma's operands as half fragments --------------------------
+// An e2m1 code's half bits (16 entries: the sign, then 0 .5 1 1.5 2 3 4 6)
+__device__ __forceinline__ unsigned e2m1_half(unsigned c) {
+    static constexpr unsigned short kTab[16] = {0x0000, 0x3800, 0x3C00, 0x3E00, 0x4000, 0x4200, 0x4400, 0x4600,
+                                                0x8000, 0xB800, 0xBC00, 0xBE00, 0xC000, 0xC200, 0xC400, 0xC600};
+    return kTab[c & 15u];
+}
+// A ue4m3 scale byte (sign masked, the 0x7F NaN already forced to 0) as half bits
+__device__ __forceinline__ unsigned ue4m3_half(unsigned b) {
+    const unsigned e = (b >> 3) & 0xfu, m = b & 7u;
+    static constexpr unsigned kSub[8] = {0x0000u, 0x0180u, 0x01c0u, 0x01e0u, 0x0200u, 0x0220u, 0x0240u, 0x0260u};
+    return e ? ((e + 8u) << 6) | (m << 7) : kSub[m];
+}
+// The byte's two nibbles as one half2: the low nibble's half, then the high one's
+__device__ __forceinline__ unsigned deq2(unsigned b) { return e2m1_half(b & 15u) | (e2m1_half(b >> 4) << 16); }
+// A half2 times a scale's half bits over both halves (the product is exact in half)
+__device__ __forceinline__ unsigned hmul2s(unsigned h, unsigned s) {
+    const __half2 r = *reinterpret_cast<const __half2*>(&h);
+    const __half sv = *reinterpret_cast<const __half*>(&s);
+    const __half2 p = __hmul2(r, __half2(sv, sv));
+    return *reinterpret_cast<const unsigned*>(&p);
+}
+// The B codes of one lane as two groups' m16n8k16 fragments: w0 holds group tig>>1's and w1 group 2+(tig>>1)'s
+// k 4h+i and k+8 values, the fragment's k 2tig slot pair from the lane 3*(tig>>1) of the same rows: two bytes
+// a pair, the lows into the k 2tig halves and the highs into the k+8 one, each group's halves times its scale
+__device__ __forceinline__ void deq_b(unsigned w0, unsigned w1, unsigned sb, int lane, unsigned (&out)[4]) {
+    const int tig = lane & 3, src = (lane & ~3) | 3 * (tig >> 1), sh = 16 * (tig & 1);
+    const unsigned d0 = __shfl_sync(0xffffffffu, w0, src), d1 = __shfl_sync(0xffffffffu, w1, src);
+    const unsigned a0 = deq2((d0 >> sh) & 0xffu), a1 = deq2((d0 >> (sh + 8)) & 0xffu);
+    const unsigned c0 = deq2((d1 >> sh) & 0xffu), c1 = deq2((d1 >> (sh + 8)) & 0xffu);
+    const unsigned s0 = ue4m3_half((sb >> (8 * (tig >> 1))) & 0xffu),
+                   s1 = ue4m3_half((sb >> (8 * (2 + (tig >> 1)))) & 0xffu);
+    out[0] = hmul2s((a0 & 0xffffu) | ((a1 & 0xffffu) << 16), s0);
+    out[1] = hmul2s((a0 >> 16) | (a1 << 16), s0);
+    out[2] = hmul2s((c0 & 0xffffu) | ((c1 & 0xffffu) << 16), s1);
+    out[3] = hmul2s((c0 >> 16) | (c1 << 16), s1);
+}
+// The A codes as four groups' m16n8k16 fragments: group g's values are the chunks of matrices 2*(g>>1) and
+// 2*(g>>1)+1 (rows r and r+8), its k 2t slot pair from the lane 2*(g&1)+(t>>1) of the row group: two bytes
+// a pair, the lows into the k 2t halves and the highs into the k+8 one, each group's halves times the
+// group's scale byte of the lane's sfa word
+__device__ __forceinline__ void deq_a(const unsigned* a, unsigned sfa, int lane, unsigned (&out)[16]) {
+    const int tig = lane & 3, sh = 16 * (tig & 1);
+#pragma unroll
+    for (int g = 0; g < 4; ++g) {
+        const int src = (lane & ~3) | ((2 * (g & 1) + (tig >> 1)) & 3);
+        const unsigned d = __shfl_sync(0xffffffffu, a[2 * (g >> 1)], src),
+                       e = __shfl_sync(0xffffffffu, a[2 * (g >> 1) + 1], src);
+        const unsigned a0 = deq2((d >> sh) & 0xffu), a1 = deq2((d >> (sh + 8)) & 0xffu);
+        const unsigned b0 = deq2((e >> sh) & 0xffu), b1 = deq2((e >> (sh + 8)) & 0xffu);
+        const unsigned s = ue4m3_half((sfa >> (8 * g)) & 0xffu);
+        out[4 * g] = hmul2s((a0 & 0xffffu) | ((a1 & 0xffffu) << 16), s);
+        out[4 * g + 1] = hmul2s((a0 >> 16) | (a1 << 16), s);
+        out[4 * g + 2] = hmul2s((b0 & 0xffffu) | ((b1 & 0xffffu) << 16), s);
+        out[4 * g + 3] = hmul2s((b0 >> 16) | (b1 << 16), s);
+    }
+}
 
 // ------------------------------------------------------------------------------------------ planning
 

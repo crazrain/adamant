@@ -21,7 +21,7 @@ using namespace verify_detail;
 
 bool hc8_table_has(const std::string& name, int rows, int cols) { return basalt::core::hc8_find(name, rows, cols) != nullptr; }
 
-const void* hc8_table_adopt(const std::string& name, const uint16_t* w, int rows, int cols) {
+const void* hc8_table_adopt(const std::string& name, const uint16_t* w, int rows, int cols, LoadPlan& reads) {
     const Hc8Copy* c = hc8_find(name, rows, cols);
     if (c == nullptr) return nullptr;
     int8_t* q = nullptr;
@@ -65,7 +65,7 @@ bool hc_fp8_adopt(const std::string& name, const uint16_t* w, int rows, int cols
     it.bytes = (uint64_t) rows * 2;
     it.dev = (uint8_t*) p + scales;
     reads.add(it);
-    basalt::kernels::hc_nf_register(w, (const uint8_t*) p, (const uint16_t*) ((uint8_t*) p + scales));
+    basalt::kernels::hc_fp8_mix_register(w, (const uint8_t*) p, (const uint16_t*) ((uint8_t*) p + scales));
     return true;
 }
 
@@ -193,7 +193,7 @@ bool Verifier::prepare_hc8(const WeightTable& wt, const ModelGeometry& g, LoadPl
     for (const Hc8Tensor& t : tensors) {
         const WeightRef* r = wt.find(t.name);
         if (r == nullptr || r->data == nullptr) continue;   // not held on this device
-        if (hc8_table_adopt(t.name, (const uint16_t*) r->data, t.rows, t.cols) == nullptr) {
+        if (hc8_table_adopt(t.name, (const uint16_t*) r->data, t.rows, t.cols, reads) == nullptr) {
             err = "hc8: no 8-bit copy of " + t.name;
             return false;
         }
