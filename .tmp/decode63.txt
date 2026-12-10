@@ -1,0 +1,36 @@
+    auto& d_res = *context.d_res;
+    auto& thits = *context.thits;
+    auto& ms_ple = *context.ms_ple;
+    auto& ms_embed = *context.ms_embed;
+    auto& ms_layers = *context.ms_layers;
+    auto& ms_head = *context.ms_head;
+    auto& ms_readback = *context.ms_readback;
+    auto& ms_sample = *context.ms_sample;
+    auto& phase_tokens = *context.phase_tokens;
+    auto& pool = *context.pool;
+    auto& spec_pos = *context.spec_pos;
+
+    // ================================ SPECULATIVE DECODING ================================
+    //
+    // Each round verifies [the last emitted token, drafts...] in one window; the window's argmax after token t is
+    // exactly what greedy decode would emit there, so the first draft that differs ends the round and the round emits
+    // (accepted drafts + 1) tokens.  `commit` keeps the state of the tokens that were emitted.
+    const bool ended = o.stop_eos && !produced.empty() &&
+                       std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) produced.back()) != o.eos_ids.end();
+    if (spec_pos >= 0 && (int64_t) produced.size() < o.max_new && !ended) {
+        std::vector<int64_t> oracle;
+        if (const auto code = cli::load_spec_oracle(o.spec_oracle, oracle)) return *code;
+        if (thits.d_res == nullptr) {
+            basalt::log::error("basalt generate", "--spec needs the device residency table (an expert profile, "
+                                 "--expert-cache and the token graph)");
+            return 2;
+        }
+        basalt::core::Verifier ver;
+        basalt::core::VerifyHits vh;
+        vh.d_res = thits.d_res;
+        vh.h_res = host_res.empty() ? nullptr : host_res.data();
+        vh.cache_base = thits.cache_base;
+        vh.blob = thits.blob;
+        vh.slot_off = xcache.slot_offsets();   // the device plan's pointers
+        vh.n_slots = xcache.slots();
+        ver.set_cpu_warm(drive.d.pool, drive.d.src);

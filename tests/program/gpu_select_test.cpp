@@ -1,11 +1,13 @@
 // tests/program/gpu_select_test.cpp - the gpu setting over fake card tables: parsing, the card choice, the roles.
 #include "basalt/program/gpu_select.hpp"
+#include "basalt/cuda_target.hpp"
 
 #include "basalt/platform/process.hpp"
 
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <utility>
 
 using namespace basalt::program;
 
@@ -51,12 +53,10 @@ static std::string cards(const GpuChoice& c) {
     return s;
 }
 
-static std::string roles(const std::vector<GpuCard>& v, const GpuChoice& c, int tiers, bool prompt_split = false, bool layer_stage = false) {
+static std::string roles(const std::vector<GpuCard>& v, const GpuChoice& c, int tiers) {
     RoleInputs in;
     for (int i : c.cards) in.cards.push_back(v[(size_t) i]);
     in.max_expert_tiers = tiers;
-    in.prompt_split = prompt_split;
-    in.layer_stage = layer_stage;
     std::string s;
     for (GpuRole r : choose_roles(in)) s += (s.empty() ? "" : ",") + std::string(gpu_role_name(r));
     return s;
@@ -76,12 +76,32 @@ int main() {
         CHECK(!parse_gpu_spec("0,", s, err));
         CHECK(!parse_gpu_spec("-1", s, err));
     }
-    // A 5090 and a 5060 Ti, in nvidia-smi order.
+    // Exact capability matching is shared with the runtime.
     {
-        const std::vector<GpuCard> v = {card(0, "RTX 5090", 12, 0, 1792, 32), card(1, "RTX 5060 Ti", 12, 0, 448, 16)};
+        static_assert(basalt::cuda_target::supports(8, 9));
+        static_assert(basalt::cuda_target::supports(8, 6));
+        static_assert(!basalt::cuda_target::supports(8, 0));
+        static_assert(!basalt::cuda_target::supports(9, 0));
+        static_assert(!basalt::cuda_target::supports(12, 0));
+        CHECK(gpu_supported(card(0, "unknown", 0, 0, 0, 0)));
+        CHECK(!gpu_supported(card(0, "invalid", 0, 9, 0, 0)));
+        for (const auto& cc : {std::pair{8, 0}, std::pair{9, 0},
+                               std::pair{12, 0}, std::pair{13, 0}}) {
+            const std::vector<GpuCard> v = {card(0, "unsupported", cc.first, cc.second, 1, 1)};
+            CHECK(!pick("", v).error.empty());
+            CHECK(!pick("0", v).error.empty());
+            CHECK_STR(pick("auto", v).error, "gpu auto: no sm_89 or sm_86 GPU visible");
+        }
+        const std::vector<GpuCard> ampere = {card(0, "ampere", 8, 6, 448, 8)};
+        CHECK(pick("auto", ampere).error.empty());
+        CHECK(pick("0", ampere).error.empty());
+    }
+    // Explicit order, default warnings, role assignment and serialization.
+    {
+        const std::vector<GpuCard> v = {card(0, "fast", 8, 9, 1008, 24), card(1, "small", 8, 9, 504, 12)};
         GpuChoice c = pick("", v);
         CHECK_STR(cards(c), "0");
-        CHECK_STR(c.warning, "GPU 1 (RTX 5060 Ti) unused; use gpu 0,1 or gpu auto");
+        CHECK_STR(c.warning, "GPU 1 (small) unused; use gpu 0,1 or gpu auto");
         c = pick("0,1", v);
         CHECK_STR(cards(c), "0,1");
         CHECK(c.warning.empty() && c.error.empty());
@@ -93,81 +113,40 @@ int main() {
         CHECK_STR(pick("2", v).error, "gpu 2: 2 GPUs are visible (0-1)");
         CHECK_STR(pick("0,0", v).error, "gpu 0,0: GPU 0 is listed twice");
         CHECK_STR(gpu_plan_json(v, pick("1,0", v)),
-                  "{\"devices\":\"1,0\",\"cards\":[{\"visible\":1,\"token\":\"1\",\"smi\":1,\"name\":\"RTX 5060 Ti\"},"
-                  "{\"visible\":0,\"token\":\"0\",\"smi\":0,\"name\":\"RTX 5090\"}],\"notes\":[],\"warning\":\"\",\"error\":\"\"}");
-        CHECK_STR(gpu_plan_json({}, GpuChoice{}, "qwen4exp", "", 0, 8, 8192, "Qwen3.8-Flash-Next", "--route-tail-skip"),
-                  "{\"arch\":\"qwen4exp\",\"model\":\"Qwen3.8-Flash-Next\",\"quality_flags\":\"\",\"quality_window\":\"0\","
-                  "\"lossy\":\"--route-tail-skip\",\"spec\":8,\"max_context\":8192,\"devices\":\"\",\"cards\":[],\"notes\":[],"
-                  "\"warning\":\"\",\"error\":\"\"}");
+                  "{\"devices\":\"1,0\",\"cards\":[{\"visible\":1,\"token\":\"1\",\"smi\":1,\"name\":\"small\"},"
+                  "{\"visible\":0,\"token\":\"0\",\"smi\":0,\"name\":\"fast\"}],\"notes\":[],\"warning\":\"\",\"error\":\"\"}");
     }
-    // The same cards with the slower one first: auto still makes the 5090 main.
+    // Bandwidth precedes memory size; ties keep the lowest visible number.
     {
-        const std::vector<GpuCard> v = {card(0, "RTX 5060 Ti", 12, 0, 448, 16), card(1, "RTX 5090", 12, 0, 1792, 32)};
+        const std::vector<GpuCard> v = {card(0, "small", 8, 9, 504, 12), card(1, "fast", 8, 9, 1008, 24)};
         CHECK_STR(cards(pick("auto", v)), "1,0");
         CHECK_STR(cards(pick("", v)), "0");
+        const std::vector<GpuCard> w = {card(0, "small", 8, 9, 504, 12), card(1, "large", 8, 9, 504, 24)};
+        CHECK_STR(cards(pick("auto", w)), "1,0");
+        const std::vector<GpuCard> eq = {card(0, "equal", 8, 9, 1008, 24), card(1, "equal", 8, 9, 1008, 24)};
+        CHECK_STR(cards(pick("auto", eq)), "0,1");
+        CHECK(pick("auto", eq).notes.empty());
+        CHECK_STR(roles(eq, pick("auto", eq), 1), "main,expert tier");
     }
-    // Two equal 5090s: the lowest number is main.
+    // Automatic selection excludes unsupported devices, including newer ones.
     {
-        const std::vector<GpuCard> v = {card(0, "RTX 5090", 12, 0, 1792, 32), card(1, "RTX 5090", 12, 0, 1792, 32)};
-        const GpuChoice c = pick("auto", v);
-        CHECK_STR(cards(c), "0,1");
-        CHECK(c.notes.empty());
-        CHECK_STR(roles(v, c, 1), "main,expert tier");
-    }
-    // Four mixed cards, one of them not Blackwell.
-    {
-        const std::vector<GpuCard> v = {card(0, "RTX 5070 Ti", 12, 0, 896, 16), card(1, "RTX 3090", 8, 6, 936, 24),
-                                        card(2, "RTX 5090", 12, 0, 1792, 32), card(3, "RTX 5060 Ti", 12, 0, 448, 16)};
+        const std::vector<GpuCard> v = {card(0, "middle", 8, 9, 672, 16), card(1, "other", 12, 0, 1792, 32),
+                                       card(2, "fast", 8, 9, 1008, 24), card(3, "small", 8, 9, 504, 12)};
         GpuChoice c = pick("auto", v);
         CHECK_STR(cards(c), "2,0,3");
         CHECK(c.notes.size() == 1);
-        if (c.notes.size() == 1) CHECK_STR(c.notes[0], "gpu auto: GPU 1 (RTX 3090) skipped, not sm_120");
+        if (c.notes.size() == 1) CHECK_STR(c.notes[0], "gpu auto: GPU 1 (other) skipped, not sm_89 or sm_86");
         CHECK_STR(roles(v, c, 1), "main,expert tier,idle");
         CHECK_STR(roles(v, c, 3), "main,expert tier,expert tier");
-        CHECK_STR(roles(v, c, 1, true), "main,prompt split,idle");
-        CHECK_STR(roles(v, c, 1, true, true), "main,layer stage,idle");
         c = pick("", v);
         CHECK_STR(cards(c), "0");
-        CHECK_STR(c.warning, "GPU 2 (RTX 5090), GPU 3 (RTX 5060 Ti) unused; use gpu 0,2,3 or gpu auto");
-        CHECK_STR(pick("1", v).error, "gpu: GPU 1 (RTX 3090) is sm_86, not sm_120");
+        CHECK_STR(c.warning, "GPU 2 (fast), GPU 3 (small) unused; use gpu 0,2,3 or gpu auto");
+        CHECK_STR(pick("1", v).error, "gpu: GPU 1 (other) is sm_120, not sm_89 or sm_86");
         CHECK_STR(cards(pick("3,2,0", v)), "3,2,0");
-    }
-    // An Ada (sm_89) card: never the main card; a second card only in a -DPEER_ADA=ON build
-    {
-        const std::vector<GpuCard> v = {card(0, "RTX 5080", 12, 0, 960, 16), card(1, "RTX 4060 Ti", 8, 9, 288, 16)};
-        CHECK_STR(pick("1,0", v).error, "gpu: GPU 1 (RTX 4060 Ti) is sm_89, not sm_120");
-#if defined(BASALT_PEER_ADA)
-        CHECK_STR(cards(pick("0,1", v)), "0,1");
-        CHECK_STR(cards(pick("auto", v)), "0,1");
-#else
-        CHECK_STR(pick("0,1", v).error, "gpu: GPU 1 (RTX 4060 Ti) is sm_89 (rebuild with -DPEER_ADA=ON to enable sm_89 peer support)");
-        GpuChoice c = pick("auto", v);
-        CHECK_STR(cards(c), "0");
-        CHECK(c.notes.size() == 1);
-        if (c.notes.size() == 1) CHECK_STR(c.notes[0], "gpu auto: GPU 1 (RTX 4060 Ti) skipped, not sm_120");
-#endif
-    }
-    // A laptop's own card beside a desktop card in an enclosure: the desktop card's bandwidth makes it main; the
-    // laptop card is the first visible, so it runs alone when nothing is set.
-    {
-        const std::vector<GpuCard> v = {card(0, "RTX 5080 Laptop GPU", 12, 0, 896, 16), card(1, "RTX 5090", 12, 0, 1792, 32)};
-        CHECK_STR(cards(pick("auto", v)), "1,0");
-        CHECK_STR(cards(pick("", v)), "0");
-        CHECK(!pick("", v).warning.empty());
-        // the same bandwidth: the larger card is main
-        const std::vector<GpuCard> w = {card(0, "RTX 5070 Ti Laptop GPU", 12, 0, 896, 12), card(1, "RTX 5080", 12, 0, 896, 16)};
-        CHECK_STR(cards(pick("auto", w)), "1,0");
-    }
-    // A first card Basalt cannot run: unset is an error that points at gpu N and auto.
-    {
-        const std::vector<GpuCard> v = {card(0, "RTX 4090", 8, 9, 1008, 24), card(1, "RTX 5090", 12, 0, 1792, 32)};
-        CHECK(!pick("", v).error.empty());
-#if defined(BASALT_PEER_ADA)
-        CHECK_STR(cards(pick("auto", v)), "1,0");   // the sm_89 card is a second card in a -DPEER_ADA=ON build
-#else
-        CHECK_STR(cards(pick("auto", v)), "1");
-#endif
-        CHECK(pick("auto", v).notes.size() == 1);
+        const std::vector<GpuCard> first = {v[1], v[2]};
+        CHECK(!pick("", first).error.empty());
+        CHECK_STR(cards(pick("auto", first)), "1");
+        CHECK(pick("auto", first).notes.size() == 1);
     }
     // No card list (no management library, no CUDA_VISIBLE_DEVICES): numbers pass, auto cannot run.
     {
@@ -218,20 +197,6 @@ int main() {
         const std::vector<int> o4 = spread_experts(mixed, {{16, 448}, {16, 448}, {16, 448}, {200, 1792}});
         CHECK_STR(owners(o4), "012333333333");
         CHECK_STR(owners(spread_experts(eq, {{0, 1}, {0, 1}, {0, 1}})), "--------");
-        // the tiers that hold something: none when no expert is outside the main card or no tier has room, and a tier
-        // without room is left out beside tiers that have it
-        auto holding = [](const std::vector<size_t>& v) {
-            std::string s;
-            for (size_t x : v) s += std::to_string(x);
-            return s.empty() ? std::string("-") : s;
-        };
-        CHECK_STR(holding(tiers_holding({}, {{40, 448}})), "-");
-        CHECK_STR(holding(tiers_holding({}, {{40, 448}, {40, 448}, {40, 448}})), "-");
-        CHECK_STR(holding(tiers_holding(eq, {{5, 448}})), "-");
-        CHECK_STR(holding(tiers_holding(eq, {{40, 448}})), "0");
-        CHECK_STR(holding(tiers_holding(eq, {{40, 448}, {0, 448}, {40, 448}})), "02");
-        CHECK_STR(holding(tiers_holding(eq, {{0, 448}, {0, 448}})), "-");
-        CHECK_STR(holding(tiers_holding(eq, {{10, 448}, {40, 448}})), "01");
     }
     if (g_fail) { std::printf("gpu_select_test: %d failures\n", g_fail); return 1; }
     std::printf("gpu_select_test: ok\n");

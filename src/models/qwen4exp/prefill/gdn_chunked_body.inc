@@ -1,5 +1,4 @@
-// gdn_chunked_body.inc - the kernels of gdn_chunked.cu, included once per shape:
-// Q4_NS is the namespace the copy lives in and Q4_SHAPE the shape its constants come from (models/qwen4exp/shape.hpp).
+// Included once per built shape. Q4_NS and Q4_SHAPE are defined by the includer.
 namespace Q4_NS {
 namespace {
 

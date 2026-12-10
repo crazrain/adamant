@@ -5,8 +5,8 @@
 #include "basalt/artifact/gguf_reader.hpp"
 #include "basalt/model/adapter.hpp"
 #include "basalt/models/qwen4exp/decode/layout.hpp"
-#include "basalt/models/qwen4exp/kernels/ngram.hpp"
 #include "basalt/models/qwen4exp/shape.hpp"
+#include "basalt/models/qwen4exp/kernels/ngram.hpp"
 
 #include <string>
 

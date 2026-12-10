@@ -26,10 +26,6 @@
 #include <cstdint>
 #include <string>
 
-namespace basalt::core {
-class LoadPlan;
-}
-
 namespace basalt::kernels {
 
 // ---- geometry, every value confirmed against Flash-Next's artifact.  Another model's widths are its own: the table's
@@ -112,12 +108,12 @@ int iq4nl_code(int code);
 ///     y[j + QK4_NL/2] = d * kvalues[qs[j] >> 4];
 /// so byte j carries elements j and j+16 - NOT 2j and 2j+1, which is the natural reading and which produces
 /// a perfectly plausible embedding of the wrong 160 values.
-void iq4nl_dequant_row(const uint8_t* row, float* out160, int hd = PLE_HEAD_DIM);
+void iq4nl_dequant_row(const uint8_t* row, float* out, int width = PLE_HEAD_DIM);
 
 /// One 320-byte BF16 row -> 160 floats.  bf16 is the top half of an f32, so widening is exact for every value,
 /// normal or not: no codebook, no scale, no rounding to get wrong.  Each pair of bytes is assembled little-endian
 /// rather than reinterpreted, so the host's own byte order does not enter it.
-void bf16_dequant_row(const uint8_t* row, float* out160, int hd = PLE_HEAD_DIM);
+void bf16_dequant_row(const uint8_t* row, float* out, int width = PLE_HEAD_DIM);
 
 /// How the table's rows are read. `Direct` is the default: 4 KiB reads from the SSD (platform::DirectFile),
 /// so the table never occupies the process's memory. `Mmap` is the earlier memory-mapped path, kept as the
@@ -132,13 +128,10 @@ struct PleIoOptions {
     PleIo mode = PleIo::Direct;
     uint32_t max_inflight = 256;     ///< outstanding SSD reads (decode needs 16; a prompt chunk saturates the SSD at 256)
     uint64_t cache_rows = 1u << 20;  ///< bounded row cache: 1,048,576 rows x 90 B ~ 95 MB; 0 disables
-    /// Mmap mode only (`--ple-io ram`): the whole table in RAM, held in physical memory from the open on
-    /// (core::RamTable), so no SSD read ever sits on the prompt or token path. Needs RAM for the full table;
-    /// `locked()` reports whether it is held.
+    /// Mmap mode only (`--ple-io ram`): lock the whole mapped table in RAM at open, so no SSD read ever sits on
+    /// the prompt or token path. Needs RAM for the full table. Locked through the platform helper (`mlock` on
+    /// Linux, the working-set minimum plus `VirtualLock` on Windows); `locked()` reports the outcome.
     bool lock = false;
-    /// With `lock`: the start's plan, whose one pass then reads the table's bytes as a part of its total (rows read
-    /// as zeros until it has run). None: open() reads them with a pass of its own.
-    core::LoadPlan* reads = nullptr;
     /// Direct mode: keep the SSD awake while rows are asked for - one page of the table
     /// after this long without a read (0 = off), until `keepalive_window_s` after the last request for rows
     /// (see PleReader::set_keepalive).

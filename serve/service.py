@@ -772,10 +772,9 @@ class Service:
         (same prefix, cache kept) and follows as a short system turn right before it."""
         kwargs = dict(kwargs)
         if kwargs.get("reasoning_effort") not in (None, ""):
-            kwargs = dict(kwargs, reasoning_effort=self.dialect.effort_level(kwargs["reasoning_effort"]))
+            kwargs["reasoning_effort"] = self.dialect.effort_level(kwargs["reasoning_effort"])
         elif kwargs.get("enable_thinking") is not False and self.dialect.default_effort:
-            kwargs = dict(kwargs, reasoning_effort=self.dialect.default_effort)
-
+            kwargs["reasoning_effort"] = self.dialect.default_effort
         kwargs = self.dialect.template_kwargs(kwargs)
         effort = kwargs.get("reasoning_effort")
         off = kwargs.get("enable_thinking") is False

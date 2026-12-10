@@ -37,9 +37,6 @@ public:
     int last_match() const { return last_match_; }
     size_t size() const { return hist_.size(); }
 
-    /// The floor caps the continuation: positions at or after it are never read back into a proposal.
-    void set_floor(size_t floor) { floor_ = floor; }
-
 private:
     struct Slot {
         uint64_t key = 0;             // trigram hash + 1 (0 = empty)
@@ -58,7 +55,6 @@ private:
     std::vector<uint32_t> dirty_;   // the slots in use (long table flagged), so a reset clears only those
     size_t mask_ = 0;
     int last_match_ = 0;
-    size_t floor_ = (size_t) -1;
 };
 
 }  // namespace basalt::spec

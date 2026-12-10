@@ -228,7 +228,7 @@ public:
     /// The 8-bit copies of every layer's hyper-connection matrices (and the head's) on the current device, from the
     /// model file's table; called before the expert cache takes the free memory.  False with `err` when a matrix this
     /// device holds has no copy in the table or no VRAM for it.
-    static bool prepare_hc8(const WeightTable& wt, const ModelGeometry& g, LoadPlan& reads, std::string& err);
+    static bool prepare_hc8(const WeightTable& wt, const ModelGeometry& g, std::string& err);
     /// The CUDA0 bytes the GDN mixer split by key head loads after the expert cache is sized (CUDA0's packed rows and
     /// columns of its key heads), for CUDA0 on dev0 and the peer on dev1; 0 when the split is not taken.
     static int64_t gs_cuda0_bytes(const WeightTable& wt, const ModelGeometry& g, int dev0, int dev1);
@@ -746,8 +746,8 @@ private:
     int head_keep_set_ = 0;              // the value last written to head_keep_d_ (the arena starts it at 0)
     mutable bool head_screened_ = false;   // the last window's head was two-stage: only its top rows are exact
     float *sh_gate_ = nullptr, *sh_up_ = nullptr, *sh_g_ = nullptr;
-    float* hist_snap_ = nullptr;                              // T * NG_HIST * hc_dim
-    float* ple_win_ = nullptr;   // 2 * T * hc_dim
+    float* hist_snap_ = nullptr;                              // T * NG_HIST * NG_HC_DIM
+    float* ple_win_ = nullptr;   // 2 * T * NG_HC_DIM
     float *ple_key_ = nullptr, *ple_val_ = nullptr;   // the PLE key / value projections: T * HC * N, T * N
     void* ple_q8_ = nullptr;     // a native PLE key's q8_1 rows: native_q8_1_bytes(N, T)
     int64_t cap_ = 0, max_blocks_ = 0, attn_scratch_floats_ = 0;

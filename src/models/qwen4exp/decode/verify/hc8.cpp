@@ -20,7 +20,7 @@ using namespace verify_detail;
 
 bool hc8_table_has(const std::string& name, int rows, int cols) { return basalt::core::hc8_find(name, rows, cols) != nullptr; }
 
-const void* hc8_table_adopt(const std::string& name, const uint16_t* w, int rows, int cols, LoadPlan& reads) {
+const void* hc8_table_adopt(const std::string& name, const uint16_t* w, int rows, int cols) {
     const Hc8Copy* c = hc8_find(name, rows, cols);
     if (c == nullptr) return nullptr;
     return basalt::kernels::hc8_upload(w, c->q(), c->s(), rows, cols);
@@ -67,7 +67,7 @@ bool Verifier::prepare_hc8(const WeightTable& wt, const ModelGeometry& g, std::s
     for (const Hc8Tensor& t : tensors) {
         const WeightRef* r = wt.find(t.name);
         if (r == nullptr || r->data == nullptr) continue;   // not held on this device
-        if (hc8_table_adopt(t.name, (const uint16_t*) r->data, t.rows, t.cols, reads) == nullptr) {
+        if (hc8_table_adopt(t.name, (const uint16_t*) r->data, t.rows, t.cols) == nullptr) {
             err = "hc8: no 8-bit copy of " + t.name;
             return false;
         }

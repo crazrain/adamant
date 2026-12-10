@@ -62,7 +62,6 @@ struct AdapterImage {
     int64_t at = 0;
     std::vector<float> rows;
     int n_rows = 0;
-    basalt::model::ImageGrid grid;
 };
 
 struct AdapterTimes {
@@ -144,7 +143,7 @@ bool adapter_prompt(basalt::model::ModelSession& sess, const std::vector<int32_t
         }
         if (r.ok() && i < images.size()) {
             const auto tp = Clock::now();
-            r = sess.prefill_embeddings(images[i].rows.data(), images[i].n_rows, pos, images[i].grid);
+            r = sess.prefill_embeddings(images[i].rows.data(), images[i].n_rows, pos);
             basalt::log::info("basalt generate", "image prefill %d rows in %.0f ms", images[i].n_rows,
                          std::chrono::duration<double, std::milli>(Clock::now() - tp).count());
             pos += images[i].n_rows;
@@ -178,9 +177,15 @@ bool adapter_prompt(basalt::model::ModelSession& sess, const std::vector<int32_t
 
 // The CLI path of a session model: greedy decode of a pre-tokenized prompt, one `T <id>` line per token.
 // Each --image's embedding block goes before the prompt token at its --image-at index.
-int adapter_generate(basalt::model::ModelSession* sess, const std::vector<int64_t>& prompt, int64_t max_new,
+int adapter_generate(basalt::model::LoadedModel& loaded, const std::vector<int64_t>& prompt, int64_t max_new,
                             const std::vector<int64_t>& stop_ids, const std::vector<std::string>& images,
                             const std::vector<int64_t>& image_at, const std::vector<int64_t>& oracle, bool teacher) {
+    std::unique_ptr<basalt::model::ModelSession> sess;
+    const basalt::model::Result mr = loaded.make_session(sess);
+    if (!mr.ok()) {
+        basalt::log::error("basalt generate", "%s", mr.message.c_str());
+        return 1;
+    }
     if (images.size() != image_at.size()) {
         basalt::log::error("basalt generate", "every --image needs an --image-at");
         return 2;
@@ -197,7 +202,7 @@ int adapter_generate(basalt::model::ModelSession* sess, const std::vector<int64_
         std::ifstream f(images[i], std::ios::binary);
         const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         const auto te = Clock::now();
-        const basalt::model::Result er = sess->encode_image(bytes.data(), bytes.size(), blocks[i].rows, blocks[i].n_rows, blocks[i].grid);
+        const basalt::model::Result er = sess->encode_image(bytes.data(), bytes.size(), blocks[i].rows, blocks[i].n_rows);
         if (!er.ok()) {
             basalt::log::error("basalt generate", "%s: %s", images[i].c_str(), er.message.c_str());
             return 1;
@@ -241,7 +246,7 @@ int adapter_generate(basalt::model::ModelSession* sess, const std::vector<int64_
                 ++n_draft;
             }
         } else if (cap > 1) {
-            basalt::model::Result dres = sess->draft_begin(next, pos, cap - 1);
+            basalt::model::Result dres = sess->draft_begin(next, pos);
             if (dres.ok()) dres = sess->draft_end(drafts.data(), conf.data(), cap - 1, n_draft);
             if (!dres.ok() && dres.status != basalt::model::Status::NotImplemented) {
                 basalt::log::error("basalt generate", "%s", dres.message.c_str());
@@ -321,7 +326,7 @@ int run_session_model(basalt::program::CommonOptions& o, const basalt::model::Mo
         if (!err.empty()) return fatal_start_error(err);
         const basalt::model::ModelDesc desc = adapter->describe(model_gguf);
         g_n_vocab = desc.n_vocab;
-        basalt::model::Started started;
+        std::unique_ptr<basalt::model::LoadedModel> loaded;
         basalt::model::LoadRequest lreq;
         lreq.paths = o.native_shards;
         lreq.diag_dump = o.diag_dump;
@@ -361,21 +366,16 @@ int run_session_model(basalt::program::CommonOptions& o, const basalt::model::Mo
         lreq.draft_experts = o.draft_experts;
         lreq.diag_tier_frozen = o.diag_tier_frozen;
         lreq.kv = o.kv;
-        lreq.rope = o.rope;
-        lreq.kv_resident = o.kv_resident;
-        lreq.card_gbps.push_back(o.main_gbps);
-        lreq.card_gbps.insert(lreq.card_gbps.end(), o.peer_gbps.begin(), o.peer_gbps.end());
-        lreq.diag_split_at = o.diag_split_at;
-        const basalt::model::Result r = adapter->start(lreq, started);
-        if (!r.ok() || started.sessions.empty()) return fatal_start_error(r.message);
+        const basalt::model::Result r = adapter->load(lreq, loaded);
+        if (!r.ok() || !loaded) return fatal_start_error(r.message);
         std::vector<int64_t> stop;
         if (o.stop_eos) stop = o.eos_ids;
-        if (started.model->context() != 0) o.max_context = started.model->context();
-        if (o.serve) return basalt::program::serve::run_session(o, model_file, *adapter, started);
+        if (loaded->context() != 0) o.max_context = loaded->context();
+        if (o.serve) return basalt::program::serve::run_session(o, model_file, *adapter, *loaded);
         std::vector<int64_t> oracle;
         if (const auto code = cli::load_spec_oracle(o.spec_oracle, oracle)) return *code;
         if (o.diag_teacher && oracle.empty()) return fatal_start_error("--diag-teacher needs --spec-oracle");
-        return adapter_generate(started.sessions.front().get(), o.tokens, o.max_new, stop, o.images, o.image_at, oracle, o.diag_teacher);
+        return adapter_generate(*loaded, o.tokens, o.max_new, stop, o.images, o.image_at, oracle, o.diag_teacher);
     } catch (const std::exception& e) {
         return fatal_start_error(e.what());
     }

@@ -12,38 +12,28 @@
 #include <cstdlib>
 #include "basalt/log.hpp"
 
-#include "basalt/models/qwen4exp/shape.hpp"
-
 namespace basalt::prefill {
-using models::qwen4exp::kFlash;
-using models::qwen4exp::kMoe;
-using models::qwen4exp::kMoeShape;
-using models::qwen4exp::kA3b;
-using models::qwen4exp::kA3bShape;
-using models::qwen4exp::kShapeCount;
-using models::qwen4exp::shape_index;
-static_assert(kShapeCount == 3, "each shape has its own copy of this file's code below and a case in each entry point");
 
-// the recurrence, once for each shape: Flash-Next's copy is the code it always had, the others have their own head and channel counts
 #define Q4_NS prefill_flash
-#define Q4_SHAPE kFlash
+#define Q4_SHAPE basalt::models::qwen4exp::kFlash
 #include "gdn_chunked_body.inc"
 #undef Q4_NS
 #undef Q4_SHAPE
 
 #define Q4_NS prefill_moe
-#define Q4_SHAPE kMoe
+#define Q4_SHAPE basalt::models::qwen4exp::kMoe
 #include "gdn_chunked_body.inc"
 #undef Q4_NS
 #undef Q4_SHAPE
 
 #define Q4_NS prefill_a3b
-#define Q4_SHAPE kA3b
+#define Q4_SHAPE basalt::models::qwen4exp::kA3b
 #include "gdn_chunked_body.inc"
 #undef Q4_NS
 #undef Q4_SHAPE
 
-// the entry points, to the active shape's copy
+static_assert(basalt::models::qwen4exp::kShapeCount == 3, "each built shape needs an instantiation");
+
 uint64_t gdn_work_bytes(int64_t T) {
     switch (basalt::models::qwen4exp::shape_index()) {
     case 0: return prefill_flash::gdn_work_bytes(T);

@@ -15,8 +15,9 @@ int weights(Context& context) {
     auto& hc8_names = *context.hc8_names;
     auto& pool_bytes = *context.pool_bytes;
 
-    // ---- the model's bytes from the model file's tables: the dense weights, the 8-bit copies, the draft layer, the head
-    // and every expert (what the RAM and VRAM checks below weigh; the start's total is what its pass places).
+    // ---- the bytes this start places, once, from the model file's tables: the dense weights, the 8-bit copies, the
+    // draft layer, the head and every expert (the GPU cache plus its complement in RAM).  Each term is the total its own
+    // load phase reports.  A layer split places bytes per stage: no total, the progress lines stand alone.
     uint64_t model_bytes = 0, expert_total_bytes = 0, cuda0_fixed_bytes = 0;   // the latter: all but the cache fill
     for (int64_t l = 0; l < g.n_layers; ++l)
         expert_total_bytes += (uint64_t) g.n_expert * basalt::kernels::cpu::expert_layout().blob_bytes(l);
@@ -78,21 +79,21 @@ int weights(Context& context) {
         return s;
     };
     basalt::core::WeightTable wt;
-    if (!wt.load(pack_files, arena, pool_bytes, err, skip.empty() ? nullptr : &skip, true, context.reads)) {
+    if (!wt.load(pack_files, arena, pool_bytes, err, skip.empty() ? nullptr : &skip)) {
         return fatal_start_error(err);
     }
     // every tensor's shape and engine form against what the kernels read (skipped rows keep their metadata)
     if (!basalt::core::check_all(wt, g, err)) {
         return fatal_start_error(o.model + ": " + err);
     }
-    basalt::log::info("basalt generate", "%llu MiB of weights from %s laid out in %.1f s (%zu tensors "
+    basalt::log::info("basalt generate", "%llu MiB of weights loaded from %s in %.1f s (%zu tensors "
                          "skipped: served from the source tensors)",
                  (unsigned long long) (pool_bytes >> 20), o.model.c_str(), load_s(), skip.size());
     if (!hc8_names.empty()) {
         // the matrices held only as 8-bit copies are registered from the model file's table
         for (const std::string& n : hc8_names) {
             const basalt::core::WeightRef* r0 = wt.find(n);
-            const void* q = r0 ? basalt::core::hc8_table_adopt(n, nullptr, (int) r0->ne1, (int) r0->ne0, *context.reads) : nullptr;
+            const void* q = r0 ? basalt::core::hc8_table_adopt(n, nullptr, (int) r0->ne1, (int) r0->ne0) : nullptr;
             if (q == nullptr || !wt.rebind(n, q)) {
                 basalt::log::error("basalt generate", "hc8: no 8-bit copy of %s", n.c_str());
                 return 1;
@@ -101,7 +102,7 @@ int weights(Context& context) {
         for (const auto& kv : wt.all())   // the injections stay bf16 in the arena, with copies beside them
             if (kv.first.ends_with("_inject.weight") && kv.first.find(".hc_") != std::string::npos && kv.second.data &&
                 basalt::core::hc8_table_adopt(kv.first, (const uint16_t*) kv.second.data, (int) kv.second.ne1,
-                                              (int) kv.second.ne0, *context.reads) == nullptr) {
+                                              (int) kv.second.ne0) == nullptr) {
                 basalt::log::error("basalt generate", "hc8: no 8-bit copy of %s", kv.first.c_str());
                 return 1;
             }
@@ -112,7 +113,7 @@ int weights(Context& context) {
 
     basalt::core::NativeDense native_dense;
     {
-        if (!native_dense.load(o.native_shards, wt, err, true, 0, -1, nullptr, 0, context.reads)) {
+        if (!native_dense.load(o.native_shards, wt, err, true)) {
             basalt::log::error("basalt generate", "native dense projections: %s", err.c_str());
             return 1;
         }

@@ -1,5 +1,4 @@
-// src/models/qwen4exp/prefill/kernels_body.inc - the prompt-chunk kernels of kernels.cu, included once per shape:
-// Q4_NS is the namespace the copy lives in and Q4_SHAPE the shape its constants come from (models/qwen4exp/shape.hpp).
+// Included once per built shape. Q4_NS and Q4_SHAPE are defined by the includer.
 namespace Q4_NS {
 namespace {
 
@@ -7,7 +6,6 @@ constexpr int N = Q4_SHAPE.embd, HC = 4, D = N * HC, LR = Q4_SHAPE.lr;
 constexpr int HV = Q4_SHAPE.gdn_v, C = Q4_SHAPE.conv();
 constexpr int FF = Q4_SHAPE.ff, NH = Q4_SHAPE.heads, HD = 256;
 constexpr int GU = FF * 2, GU_CODE = N / 4, D_CODE = FF / 4, GU_SC = N / 64, D_SC = FF / 64;
-
 
 __device__ __forceinline__ float warp_sum(float v) {
 #pragma unroll
@@ -492,9 +490,7 @@ __global__ void moe_combine_kernel(const float* __restrict__ Dm, const int32_t* 
     if (i >= T * N) return;
     const int64_t t = i / N, d = i % N;
     float s = 0.0f;
-#pragma unroll
     for (int r = 0; r < k; ++r) s = fmaf(w[t * k + r], Dm[(int64_t) slot[t * k + r] * N + d], s);
-
     bo[i] = s + shared[i] * sigm(sg[t]);
 }
 
