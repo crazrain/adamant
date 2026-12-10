@@ -1,0 +1,2127 @@
+﻿id,category,subtype,model,auto_score_0_1,manual_score_0_1,final_score_0_1,grading_status,elapsed_s,completion_tokens,response,grader_note
+CODE-001,코드 분석,인덱스 경계,IQ4_XS,,,,manual_review,47.6174,775,"1. **핵심 결함**  
+   `index > 0` 조건 때문에 유효한 인덱스인 `0`을 제외하고 있습니다.  
+   즉, 리스트의 첫 번째 요소는 정상적으로 접근할 수 없습니다.
+
+2. **실제 발생 조건과 영향**  
+   - `items`가 비어 있지 않고  
+   - `index`가 `0`일 때  
+   발생하며, 이 경우 `items[0]`을 반환해야 하지만 `None`을 반환합니다.  
+   결과적으로 호출자는 첫 번째 항목을 정상적으로 가져오지 못합니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```python
+   def get_item(items, index):
+       if index >= 0 and index < len(items):
+           return items[index]
+       return None
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   ```python
+   assert get_item([""a"", ""b"", ""c""], 0) == ""a""
+   ```",
+CODE-002,코드 분석,자료형 덮어쓰기,IQ4_XS,,,,manual_review,5.8679,707,"1. **핵심 결함**  
+   `result`는 중복을 제거한 값들을 담는 리스트로 유지되어야 하지만, 루프 안에서 `result = value`로 리스트 자체를 현재 값으로 덮어쓰고 있습니다.  
+   즉, `result.append(value)`를 해야 할 부분을 `result = value`로 잘못 작성했습니다.
+
+2. **실제 발생 조건과 영향**  
+   - `values`가 비어 있으면 `[]`를 반환합니다.
+   - `values`에 값이 하나만 있으면 리스트가 아니라 그 값 자체를 반환합니다.  
+     예: `unique([1])` → `1`
+   - `values`에 값이 두 개 이상이고, 첫 번째 값이 `int`처럼 `in` 연산에 사용할 수 없는 타입이면 두 번째 반복에서 `TypeError`가 발생합니다.  
+     예: `unique([1, 2])` → `TypeError: argument of type 'int' is not iterable`
+   - 첫 번째 값이 문자열처럼 `in` 연산이 가능한 타입이면, 요소 단위가 아니라 문자열 내부 부분 문자열 검사처럼 동작할 수 있어 의도와 다른 결과가 나올 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```python
+   def unique(values):
+       result = []
+       for value in values:
+           if value not in result:
+               result.append(value)
+       return result
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   ```python
+   assert unique([1, 2, 2, 3, 1]) == [1, 2, 3]
+   ```",
+CODE-003,코드 분석,자원 해제,IQ4_XS,,,,manual_review,8.3552,1099,"1. **핵심 결함**  
+   `open()`으로 연 파일 객체 `f`를 명시적으로 닫지 않습니다.  
+   또한 `json.load(f)` 실행 중 예외가 발생하면 파일이 열린 상태로 남을 수 있습니다.
+
+2. **실제 발생 조건과 영향**  
+   - 설정 파일이 존재하지만 JSON 형식이 잘못된 경우  
+   - 파일 읽기 중 `json.JSONDecodeError` 또는 다른 예외가 발생하는 경우  
+   - `read_config()`가 반복 호출되는 경우  
+
+   영향:
+   - 파일 핸들 누수
+   - 프로세스가 열 수 있는 파일 수 초과 (`Too many open files`)
+   - Windows에서 파일 잠금으로 인한 삭제/재사용 실패 가능
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```python
+   def read_config(path):
+       with open(path, encoding='utf-8') as f:
+           return json.load(f)
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   잘못된 JSON 파일에 대해 `read_config()`가 예외를 던진 뒤에도 파일이 정상적으로 닫히는지 확인합니다.
+
+   ```python
+   import json
+   import tempfile
+   import os
+   from unittest import mock
+
+   def test_read_config_closes_file_on_invalid_json():
+       with tempfile.NamedTemporaryFile(
+           mode=""w"",
+           delete=False,
+           encoding=""utf-8""
+       ) as tmp:
+           tmp.write(""{invalid json}"")
+           path = tmp.name
+
+       try:
+           with mock.patch(""builtins.open"", wraps=open) as mock_open:
+               try:
+                   read_config(path)
+               except json.JSONDecodeError:
+                   pass
+
+               file_obj = mock_open.return_value.__enter__.return_value
+               assert file_obj.closed
+       finally:
+           os.unlink(path)
+   ```",
+CODE-004,코드 분석,과도한 예외 처리,IQ4_XS,,,,manual_review,8.1071,963,"1. **핵심 결함**  
+   `except Exception`으로 너무 넓은 범위의 예외를 모두 잡아내고, 오류 발생 시 `0`을 반환해 실제 오류를 숨기고 있습니다.  
+   특히 `ZeroDivisionError`, `TypeError` 같은 예외가 모두 `0`으로 처리됩니다.
+
+2. **실제 발생 조건과 영향**  
+   - `divide(1, 0)` 호출 시 `ZeroDivisionError`가 발생해야 하지만 `0`을 반환합니다.  
+   - `divide(""1"", 2)`처럼 타입이 잘못된 입력이 들어와도 `TypeError`가 발생해야 하지만 `0`을 반환합니다.  
+   - 결과적으로 호출자는 오류를 정상 결과로 오인할 수 있고, 디버깅이 어려워집니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```python
+   def divide(a, b):
+       try:
+           return a / b
+       except ZeroDivisionError:
+           return 0
+   ```
+   필요에 따라 `ZeroDivisionError` 처리 방식은 요구사항에 맞게 조정할 수 있습니다.
+
+4. **수정 후 확인할 테스트 한 가지**  
+   ```python
+   assert divide(1, 0) == 0
+   ```",
+CODE-005,코드 분석,부분 처리,IQ4_XS,,,,manual_review,8.5276,1103,"1. **핵심 결함**  
+   `send()`는 항목을 하나씩 검증하면서 즉시 `publish()`합니다.  
+   따라서 중간에 `validate(item)`이 실패하면 이미 앞선 항목들은 발행된 상태에서 `False`를 반환합니다.  
+   즉, **부분 발행 후 실패 반환**이 발생할 수 있습니다.
+
+2. **실제 발생 조건과 영향**  
+   - `items`가 여러 개이고,  
+   - 앞쪽 항목은 `validate()`를 통과하지만,  
+   - 뒤쪽 항목 중 하나가 `validate()` 실패할 때 발생합니다.
+
+   예:
+   ```python
+   items = [valid_item, invalid_item]
+   ```
+
+   이 경우 `valid_item`은 이미 `publish()`된 뒤 `False`가 반환됩니다.  
+   호출자는 `False`를 보고 전체 실패로 판단할 수 있지만, 실제로는 일부 항목이 이미 발행된 상태가 됩니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   발행 전에 전체 항목을 먼저 검증합니다.
+
+   ```python
+   def send(items):
+       for item in items:
+           if not validate(item):
+               return False
+
+       for item in items:
+           publish(item)
+
+       return True
+   ```
+
+   이 수정은 기존 루프 구조를 유지하면서, 검증 실패 시 발행이 일어나지 않도록 합니다.
+
+4. **수정 후 확인할 테스트 한 가지**  
+   두 번째 항목이 검증 실패할 때, 첫 번째 항목이 발행되지 않는지 확인합니다.
+
+   ```python
+   def test_send_does_not_publish_when_later_item_invalid():
+       published = []
+
+       def validate(item):
+           return item != ""invalid""
+
+       def publish(item):
+           published.append(item)
+
+       result = send([""valid"", ""invalid""])
+
+       assert result is False
+       assert published == []
+   ```",
+CODE-006,코드 분석,동시성,IQ4_XS,,,,manual_review,8.5006,1108,"1. **핵심 결함**  
+   `key not in cache` 확인과 `cache[key] = fetch(key)` 저장이 원자적으로 수행되지 않습니다.  
+   즉, 캐시 조회와 캐시 저장이 분리되어 있어 동시성 환경에서 **race condition**이 발생할 수 있습니다.
+
+2. **실제 발생 조건과 영향**  
+   - 여러 스레드 또는 프로세스가 같은 `key`에 대해 동시에 `get()`을 호출할 때 발생합니다.  
+   - 두 호출 모두 `key not in cache`가 `True`로 판단될 수 있습니다.  
+   - 결과적으로 `fetch(key)`가 여러 번 호출될 수 있습니다.  
+   - `fetch()`가 비싸거나, 외부 API를 호출하거나, 사이드 이펙트가 있는 경우 성능 저하, 중복 요청, 데이터 불일치 등의 문제가 생길 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   캐시 조회와 저장을 락으로 보호합니다.
+
+   ```python
+   import threading
+
+   cache = {}
+   cache_lock = threading.Lock()
+
+   def get(key):
+       with cache_lock:
+           if key not in cache:
+               cache[key] = fetch(key)
+           return cache[key]
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   같은 `key`로 여러 스레드가 동시에 `get()`을 호출했을 때 `fetch(key)`가 한 번만 호출되는지 확인합니다.
+
+   ```python
+   import threading
+
+   call_count = 0
+
+   def fetch(key):
+       global call_count
+       call_count += 1
+       return f""value-{key}""
+
+   threads = [threading.Thread(target=get, args=(""a"",)) for _ in range(10)]
+
+   for t in threads:
+       t.start()
+
+   for t in threads:
+       t.join()
+
+   assert call_count == 1
+   ```",
+CODE-007,코드 분석,키 충돌,IQ4_XS,,,,manual_review,8.5064,1096,"1. **핵심 결함**  
+   `normalize(name)`이 `name`이 문자열이라고 가정하고 `strip()`과 `lower()`를 호출합니다.  
+   따라서 `u.name`이 `None`이거나 문자열이 아닌 값이면 `AttributeError`가 발생합니다.
+
+2. **실제 발생 조건과 영향**  
+   - `records`의 어떤 항목에서 `u.name`이 `None`인 경우  
+   - 또는 `u.name`이 `int`, `list` 등 문자열이 아닌 타입인 경우  
+   - `normalize(u.name)` 호출 시 `AttributeError: 'NoneType' object has no attribute 'strip'` 같은 오류가 발생하여 `users` 딕셔너리 생성 자체가 실패합니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   문자열이 아닌 경우를 안전하게 처리하도록 `normalize`만 최소한으로 수정합니다.
+
+   ```python
+   def normalize(name):
+       if not isinstance(name, str):
+           return """"
+       return name.strip().lower()
+
+   users = {normalize(u.name): u for u in records}
+   ```
+
+   또는 `None`만 허용해야 한다면 더 좁게:
+
+   ```python
+   def normalize(name):
+       if name is None:
+           return """"
+       return name.strip().lower()
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   `u.name`이 `None`인 레코드가 있어도 예외 없이 딕셔너리가 생성되는지 확인합니다.
+
+   ```python
+   class User:
+       def __init__(self, name):
+           self.name = name
+
+   records = [User(None), User("" Alice "")]
+
+   users = {normalize(u.name): u for u in records}
+
+   assert """" in users
+   assert ""alice"" in users
+   ```",
+CODE-008,코드 분석,재시도 폭주,IQ4_XS,,,,manual_review,9.3235,1038,"1. **핵심 결함**  
+   `TimeoutError`가 3번 발생해도 예외를 완전히 무시하고 `None`을 반환합니다.  
+   따라서 호출자는 “정상적으로 `None`을 반환한 경우”와 “3번 모두 실패한 경우”를 구분할 수 없습니다.
+
+2. **실제 발생 조건과 영향**  
+   `call()`이 `TimeoutError`를 3번 연속 발생시키면 `retry()`는 `None`을 반환합니다.  
+   호출 측에서 `None`을 유효한 결과로 취급하면, 실제 실패가 조용히 숨겨져 잘못된 상태가 계속될 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   마지막 예외를 저장해 두고, 3번 모두 실패한 경우 그 예외를 다시 발생시킵니다.
+
+   ```python
+   def retry(call):
+       last_exc = None
+       for _ in range(3):
+           try:
+               return call()
+           except TimeoutError as exc:
+               last_exc = exc
+       raise last_exc
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   `call()`이 항상 `TimeoutError`를 발생시킬 때, `retry()`가 `None`을 반환하지 않고 `TimeoutError`를 발생시키는지 확인합니다.
+
+   ```python
+   def always_timeout():
+       raise TimeoutError
+
+   try:
+       retry(always_timeout)
+   except TimeoutError:
+       pass
+   else:
+       raise AssertionError(""TimeoutError가 발생해야 합니다."")
+   ```",
+CODE-009,코드 분석,널 접근,IQ4_XS,,,,manual_review,6.9079,912,"1. **핵심 결함**  
+   `user` 또는 `user.profile`이 `undefined` 또는 `null`일 수 있는데도, 두 단계의 프로퍼티 접근을 안전하게 검사하지 않고 있습니다.
+
+2. **실제 발생 조건과 영향**  
+   - `user`가 `undefined` 또는 `null`이면 `user.profile` 접근 시 `TypeError`가 발생합니다.  
+   - `user`는 존재하지만 `user.profile`이 `undefined` 또는 `null`이면 `user.profile.name` 접근 시 `TypeError`가 발생합니다.  
+   - 결과적으로 `getName()` 호출 자체가 예외로 중단되어, 이 함수를 사용하는 상위 로직이 실패할 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```javascript
+   function getName(user) {
+     return user?.profile?.name;
+   }
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   ```javascript
+   expect(getName({})).toBeUndefined();
+   ```",
+CODE-010,코드 분석,불필요한 async,IQ4_XS,,,,manual_review,7.978,1037,"1. **핵심 결함**  
+   `map`의 콜백을 `async`로 선언하면 각 요소가 `id`가 아니라 **Promise 객체**가 됩니다.  
+   즉 `ids`는 `string[]`(또는 `number[]`)가 아니라 `Promise[]`가 됩니다.
+
+2. **실제 발생 조건과 영향**  
+   - `users`가 배열이고 `user.id`가 일반 동기 속성일 때 발생합니다.
+   - 호출자는 `ids`를 실제 ID 배열로 기대하지만, 실제로는 Promise 배열을 받습니다.
+   - 예: `ids[0]`가 `""123""`이 아니라 `Promise { <pending> }`가 됩니다.
+   - `JSON.stringify(ids)`, `ids.map(id => id.length)`, SQL 쿼리 문자열 생성 등에서 잘못된 결과가 나올 수 있습니다.
+   - `await ids`를 해도 배열 자체만 기다릴 뿐, 배열 안의 Promise들이 자동으로 해결되지 않습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   `user.id`가 동기 속성이므로 `async`를 제거합니다.
+
+   ```javascript
+   const ids = users.map(user => user.id);
+   return ids;
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   `ids`가 Promise 배열이 아니라 실제 ID 배열인지 확인합니다.
+
+   ```javascript
+   const users = [{ id: 1 }, { id: 2 }];
+   const ids = users.map(user => user.id);
+
+   expect(ids).toEqual([1, 2]);
+   ```",
+CODE-011,코드 분석,비동기 시점,IQ4_XS,,,,manual_review,7.7591,960,"1. **핵심 결함**  
+   `setTimeout` 콜백이 `count` 변수 자체를 참조하므로, 콜백 실행 시점에 이미 변경된 `count` 값을 읽습니다.  
+   즉, 등록 시점의 값(`0`)을 출력하려면 값 변경 전에 현재 값을 캡처해야 합니다.
+
+2. **실제 발생 조건과 영향**  
+   - `setTimeout` 등록 후 100ms가 지나 콜백이 실행되기 전에 `count = 5`가 실행되면  
+   - 콜백은 `0`이 아니라 `5`를 출력합니다.  
+   - 이 코드는 문법/실행 오류는 아니지만, “등록 시점의 `count` 값을 출력해야 한다”는 의도라면 출력 결과가 의도와 달라집니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```javascript
+   let count = 0;
+   const capturedCount = count;
+   setTimeout(() => console.log(capturedCount), 100);
+   count = 5;
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   - 위 코드를 실행했을 때 콘솔에 `0`이 출력되는지 확인합니다.",
+CODE-012,코드 분석,얕은 복사,IQ4_XS,,,,manual_review,9.7087,1200,"1. **핵심 결함**
+
+`{ ...user }`는 얕은 복사(shallow copy)이며, `user`에 `profile` 속성이 없으므로 `copy.profile`은 `undefined`입니다.  
+따라서 `copy.profile.role = 'admin';`은 `undefined`의 `role` 속성에 값을 넣으려 해 `TypeError`가 발생합니다.
+
+또한 만약 `user.profile`이 객체로 존재했다면, 얕은 복사 때문에 `copy.profile`과 `user.profile`은 같은 객체를 참조하여 `copy.profile.role` 변경이 원본 `user.profile.role`에도 영향을 줄 수 있습니다.
+
+---
+
+2. **실제 발생 조건과 영향**
+
+- 현재 코드처럼 `user.profile`이 없으면:
+  ```javascript
+  TypeError: Cannot set properties of undefined (setting 'role')
+  ```
+  가 발생합니다.
+
+- `user.profile`이 객체로 존재하면:
+  ```javascript
+  const user = { name: 'A', profile: { role: 'user' } };
+  const copy = { ...user };
+  copy.profile.role = 'admin';
+  ```
+  이 경우 오류는 나지 않지만, `user.profile.role`도 `'admin'`으로 변경됩니다.  
+  즉, 복사본을 수정했는데 원본까지 오염되는 문제가 발생할 수 있습니다.
+
+---
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**
+
+```javascript
+const user = { name: 'A' };
+const copy = { ...user, profile: { ...(user.profile || {}) } };
+copy.profile.role = 'admin';
+```
+
+또는 기존 구조를 더 유지하려면:
+
+```javascript
+const user = { name: 'A' };
+const copy = { ...user };
+copy.profile = { ...(copy.profile || {}) };
+copy.profile.role = 'admin';
+```
+
+이 수정은 `profile`이 없어도 오류가 나지 않도록 하고, 기존 `profile`이 있으면 복사본에서 독립적으로 수정할 수 있게 합니다.
+
+---
+
+4. **수정 후 확인할 테스트 한 가지**
+
+```javascript
+test('copy.profile.role을 설정해도 원본 user.profile에는 영향이 없다', () => {
+  const user = { name: 'A', profile: { role: 'user' } };
+  const copy = { ...user, profile: { ...(user",
+CODE-013,코드 분석,느슨한 비교,IQ4_XS,,,,manual_review,6.9611,897,"1. **핵심 결함**  
+   `status == 0`은 느슨한 동등 비교(`==`)를 사용하므로, 숫자 `0`이 아닌 값도 타입 변환으로 인해 `0`과 같다고 판단될 수 있습니다.
+
+2. **실제 발생 조건과 영향**  
+   `status`가 `false`, `''`, `'0'`, `[]`, `[0]` 같은 값일 때 `status == 0`이 `true`가 될 수 있습니다.  
+   이 경우 성공 상태가 아닌데도 `handleSuccess()`가 호출되어 잘못된 성공 처리가 발생할 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```javascript
+   if (status === 0) {
+     handleSuccess();
+   }
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   `status = false`일 때 `handleSuccess()`가 호출되지 않는지 확인합니다.",
+CODE-014,코드 분석,정렬 비교자,IQ4_XS,,,,manual_review,8.6774,1015,"1. **핵심 결함**  
+   `values.sort()`는 **원본 배열을 직접 변경(in-place)**하고, 기본 정렬은 **문자열 변환 후 사전식 비교**로 동작합니다.  
+   따라서 `sorted`는 새 배열이 아니라 `values`와 같은 배열을 가리킬 수 있고, 숫자 배열에서는 기대와 다른 순서가 나올 수 있습니다.
+
+2. **실제 발생 조건과 영향**  
+   - `values`가 배열일 때 호출하면 `values` 자체가 정렬됩니다.  
+   - `values`가 숫자 배열이면 기본 정렬이 문자열 기준으로 동작해, 예를 들어 `[10, 2, 1]`이 `[1, 10, 2]`처럼 정렬될 수 있습니다.  
+   - `values`가 `undefined` 또는 `null`이면 `TypeError`가 발생합니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   원본을 변경하지 않고 숫자 배열을 정렬하려는 경우:
+
+   ```javascript
+   const sorted = [...values].sort((a, b) => a - b);
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   ```javascript
+   const values = [10, 2, 1];
+   const sorted = [...values].sort((a, b) => a - b);
+
+   console.assert(values[0] === 10);
+   console.assert(sorted[0] === 1);
+   ```",
+CODE-015,코드 분석,reduce 초기값,IQ4_XS,,,,manual_review,6.116,743,"1. **핵심 결함**  
+   `reduce()`에 **초기값(initial value)** 이 없습니다.
+
+2. **실제 발생 조건과 영향**  
+   - `prices`가 **빈 배열(`[]`)** 일 때 발생합니다.
+   - 이 경우 `TypeError: Reduce of empty array with no initial value`가 발생합니다.
+   - 결과적으로 `total`이 계산되지 않고 프로그램이 중단될 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```javascript
+   const total = prices.reduce((sum, price) => sum + price, 0);
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   ```javascript
+   const prices = [];
+   const total = prices.reduce((sum, price) => sum + price, 0);
+   console.assert(total === 0);
+   ```",
+CODE-016,코드 분석,이벤트 리스너 누적,IQ4_XS,,,,manual_review,7.6475,1013,"1. **핵심 결함**  
+   - `mount()`가 `mountAgain()`을 호출하지만, 주어진 코드에서 `mountAgain`이 정의되어 있지 않습니다.  
+   - 따라서 `mount()`가 실행되면 `ReferenceError: mountAgain is not defined`가 발생할 수 있습니다.  
+   - 또한 `element`와 `submit`도 이 스니펫만으로는 정의 여부가 보장되지 않습니다.
+
+2. **실제 발생 조건과 영향**  
+   - `mount()`가 실제로 호출되는 순간 `mountAgain`이 없으면 런타임 에러가 발생합니다.  
+   - `element`가 없거나 `submit`이 없으면 클릭 이벤트 등록 또는 클릭 시점에도 에러가 발생할 수 있습니다.  
+   - 영향은 초기화 실패, 클릭 핸들러 미작동, 페이지/컴포넌트 동작 중단 등입니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```javascript
+   element.addEventListener('click', () => submit());
+
+   function mount() {
+     if (typeof mountAgain === 'function') {
+       mountAgain();
+     }
+   }
+   ```
+   또는 `mountAgain`이 실제로 필요한 함수라면, 해당 함수를 정의해야 합니다.
+
+4. **수정 후 확인할 테스트 한 가지**  
+   - `mount()`를 호출했을 때 `ReferenceError`가 발생하지 않는지 확인합니다.  
+   ```javascript
+   expect(() => mount()).not.toThrow();
+   ```",
+CODE-017,코드 분석,저장 데이터 파싱,IQ4_XS,,,,manual_review,8.3999,1050,"1. **핵심 결함**  
+   `localStorage.getItem('settings')`의 반환값을 검증하지 않고 바로 `JSON.parse()`에 전달하고 있습니다.  
+   저장된 값이 없거나, 저장된 값이 유효한 JSON이 아닌 경우 문제가 발생할 수 있습니다.
+
+2. **실제 발생 조건과 영향**  
+   - `'settings'` 키가 존재하지 않으면 `localStorage.getItem('settings')`는 `null`을 반환하고, `JSON.parse(null)`은 `null`을 반환합니다.  
+     → `settings`가 `null`이 되어 이후 `settings.xxx` 접근 시 `TypeError`가 발생할 수 있습니다.
+   - `'settings'` 값이 잘못된 JSON 문자열이면 `JSON.parse()`가 `SyntaxError`를 발생시킵니다.  
+     → 해당 코드 실행 시점에 예외가 발생하여 프로그램이 중단될 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```javascript
+   const raw = localStorage.getItem('settings');
+   const settings = raw === null ? null : JSON.parse(raw);
+   ```
+
+   저장된 값이 잘못된 JSON인 경우까지 방지하려면:
+   ```javascript
+   let settings;
+   try {
+     const raw = localStorage.getItem('settings');
+     settings = raw === null ? null : JSON.parse(raw);
+   } catch {
+     settings = null;
+   }
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   `localStorage`에 `'settings'` 키가 없는 상태에서 코드를 실행했을 때 예외가 발생하지 않고 `settings`가 `null`로 설정되는지 확인합니다.",
+CODE-018,코드 분석,페이지 크기,IQ4_XS,,,,manual_review,8.5369,1075,"1. **핵심 결함**  
+   `Array.prototype.slice(0, end)`의 `end`는 **배타적(exclusive)** 인덱스입니다.  
+   따라서 `pageSize`개를 잘라내려면 `slice(0, pageSize)`를 사용해야 하는데, 현재 코드는 `slice(0, pageSize - 1)`로 호출하고 있어 **의도한 개수보다 1개 적게 잘리는 off-by-one 결함**이 있습니다.
+
+2. **실제 발생 조건과 영향**  
+   - `pageSize`가 “보여줄 항목 수”라는 의미로 사용될 때 발생합니다.  
+   - 예: `items = [1, 2, 3, 4]`, `pageSize = 3`이면  
+     - 현재 코드: `items.slice(0, 2)` → `[1, 2]`  
+     - 기대 결과: `[1, 2, 3]`  
+   - 특히 `pageSize = 1`이면 `slice(0, 0)`이 되어 **항상 빈 배열**이 반환됩니다.  
+   - `pageSize = 0`이면 `slice(0, -1)`이 되어 “빈 배열”이 아니라 **마지막 항목을 제외한 배열**이 반환될 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```javascript
+   const visible = items.slice(0, pageSize);
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   ```javascript
+   const items = [1, 2, 3, 4];
+   const pageSize = 3;
+
+   const visible = items.slice(0, pageSize);
+
+   console.assert(visible.length === 3);
+   console.assert(visible[2] === 3);
+   ```",
+CODE-019,코드 분석,NULL 비교,IQ4_XS,,,,manual_review,4.4748,499,"1. **핵심 결함**  
+   `NULL`은 값이 아니라 “알 수 없음/없음”을 나타내므로, `=` 연산자로 비교하면 결과가 `TRUE`가 되지 않습니다.  
+   따라서 `WHERE email = NULL`은 `email`이 `NULL`인 행을 찾지 못합니다.
+
+2. **실제 발생 조건과 영향**  
+   - `users.email` 컬럼에 `NULL` 값이 존재할 때  
+   - `NULL` 이메일을 조회하려는 의도로 이 쿼리를 실행할 때  
+   - 결과적으로 `email`이 `NULL`인 사용자도 조회되지 않습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```sql
+   SELECT id, email FROM users WHERE email IS NULL;
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   `email`이 `NULL`인 테스트 데이터를 하나 삽입한 뒤, 수정된 쿼리를 실행해 해당 행이 정상적으로 조회되는지 확인합니다.",
+CODE-020,코드 분석,갱신 조건,IQ4_XS,,,,manual_review,7.7061,950,"1. **핵심 결함**  
+   `balance`가 충분히 있는지 확인하지 않고 무조건 `100`을 차감합니다.  
+   즉, `balance >= 100` 조건이 없어 잔액이 음수가 될 수 있습니다.
+
+2. **실제 발생 조건과 영향**  
+   - `user_id = 42`의 `balance`가 `100`보다 작은 상태에서 이 SQL이 실행되면  
+   - `balance`가 음수로 갱신될 수 있습니다.  
+   - 결과적으로 계좌 잔액의 데이터 정합성이 깨질 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```sql
+   UPDATE accounts
+   SET balance = balance - 100
+   WHERE user_id = 42
+     AND balance >= 100;
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   - `balance = 50`인 `user_id = 42` 레코드에서 위 SQL을 실행했을 때  
+   - `balance`가 `-50`으로 변하지 않고, 갱신된 행 수가 `0`이어야 합니다.",
+CODE-021,코드 분석,페이지네이션,IQ4_XS,,,,manual_review,8.6437,1099,"1. **핵심 결함**  
+   `OFFSET 100000`을 사용하는 **깊은 페이지네이션(deep pagination)** 구조입니다.  
+   DB는 100,000행을 스킵하기 위해 해당 행들을 실제로 읽고 버리는 과정을 수행해야 합니다.
+
+2. **실제 발생 조건과 영향**  
+   - `orders` 테이블에서 `created_at` 정렬 후 100,000번째 이후 데이터를 조회할 때 발생합니다.  
+   - `OFFSET` 값이 커질수록 조회 성능이 선형적으로 저하됩니다.  
+   - `created_at`에 인덱스가 없으면 정렬 비용까지 추가되어 더 큰 성능 문제가 발생할 수 있습니다.  
+   - `created_at` 값이 중복되면 정렬 순서가 불안정해져 페이지 간 중복/누락이 생길 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   `OFFSET` 기반 페이지네이션을 제거하고, 마지막 조회 위치를 기준으로 다음 데이터를 가져오는 **keyset pagination**으로 변경합니다.
+
+   ```sql
+   SELECT *
+   FROM orders
+   WHERE created_at > :last_created_at
+   ORDER BY created_at
+   LIMIT 20;
+   ```
+
+   `created_at`이 중복될 수 있다면 최소한 정렬 키를 하나 추가해 안정성을 확보합니다.
+
+   ```sql
+   SELECT *
+   FROM orders
+   WHERE (created_at, id) > (:last_created_at, :last_id)
+   ORDER BY created_at, id
+   LIMIT 20;
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   `created_at`이 중복된 데이터를 준비한 뒤, 같은 페이지 경계에서 연속 조회를 수행했을 때 **중복 또는 누락 없이 다음 20건이 일관되게 반환되는지** 확인합니다.",
+CODE-022,코드 분석,그룹 집계,IQ4_XS,,,,manual_review,6.8808,862,"1. **핵심 결함**
+   - 집계 함수 `MAX(created_at)`와 함께 비집계 컬럼 `user_id`를 사용했지만 `GROUP BY user_id`가 없습니다.
+   - 표준 SQL에서는 `user_id`가 `GROUP BY`에 없으므로 오류입니다.
+   - MySQL처럼 `ONLY_FULL_GROUP_BY`가 비활성화된 환경에서는 실행은 되지만, `user_id` 값이 어떤 행에서 선택될지 보장되지 않습니다.
+
+2. **실제 발생 조건과 영향**
+   - `events` 테이블에 여러 `user_id`가 존재할 때 문제가 됩니다.
+   - `GROUP BY user_id`가 없으므로 `MAX(created_at)`는 테이블 전체의 최대 `created_at`만 반환합니다.
+   - `user_id`는 임의의 한 행 값이 반환될 수 있어, “사용자별 최신 이벤트 시각”을 기대한 쿼리라면 결과가 부정확합니다.
+   - 예: 사용자 A, B가 있고 각각 다른 `created_at`을 가진 이벤트가 여러 건 있어도, 결과는 `user_id` 한 개와 전체 최대 `created_at`만 나올 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**
+   ```sql
+   SELECT user_id, MAX(created_at)
+   FROM events
+   GROUP BY user_id;
+   ```
+   - 기존 `SELECT`와 `FROM` 구조는 유지하고, `GROUP BY user_id`만 추가합니다.
+
+4. **수정 후 확인할 테스트 한 가지**
+   - 같은 `user_id`에 대해 서로 다른 `created_at`을 가진 여러 행을 삽입합니다.
+   - 예:
+     ```sql
+     INSERT INTO events (user_id, created_at) VALUES
+     (1, '2024-01-01 10:00:00'),
+     (1, '2024-01-02 12:00:00'),
+     (2, '2024-01-01 09:00:00');
+     ```
+   - 수정된 쿼리 실행 후, `user_id = 1`의 `MAX(created_at)`이 `2024-01-02 12:00:00`으로 반환되는지 확인합니다.",
+CODE-023,코드 분석,삭제 조건,IQ4_XS,,,,manual_review,8.9293,1159,"1. **핵심 결함**
+
+`OR user_id = 7` 조건 때문에, 만료 여부와 상관없이 `user_id = 7`인 세션이 모두 삭제됩니다.
+
+즉, 이 SQL은 “만료된 세션 삭제”가 아니라,  
+**만료된 세션 + user_id 7의 모든 세션 삭제**를 수행합니다.
+
+---
+
+2. **실제 발생 조건과 영향**
+
+- `user_id = 7`인 사용자가 현재 로그인 중이거나, 아직 만료되지 않은 세션을 가지고 있을 때
+- 해당 SQL이 실행되면
+- `expires_at`이 미래 시점이어도 해당 사용자의 세션이 삭제됩니다.
+
+영향:
+
+- user_id 7 사용자는 의도하지 않게 로그아웃됩니다.
+- 세션 기반 인증/권한 상태가 사라집니다.
+- 만료되지 않은 세션까지 삭제되므로 데이터 정합성 문제가 발생할 수 있습니다.
+
+---
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**
+
+의도가 “만료된 세션만 삭제”라면, `OR user_id = 7` 조건을 제거합니다.
+
+```sql
+DELETE FROM sessions WHERE expires_at < NOW();
+```
+
+의도가 “user_id 7의 만료된 세션만 삭제”라면, `OR`를 `AND`로 변경합니다.
+
+```sql
+DELETE FROM sessions WHERE expires_at < NOW() AND user_id = 7;
+```
+
+명시되지 않은 요구사항을 임의로 추가하지 않으려면, 현재 SQL의 가장 명확한 결함은  
+**만료되지 않은 user_id 7 세션까지 삭제되는 `OR` 조건**입니다.
+
+---
+
+4. **수정 후 확인할 테스트 한 가지**
+
+`user_id = 7`이고 `expires_at`이 현재 시간보다 미래인 세션을 준비한 뒤, 수정된 SQL을 실행하고 해당 세션이 삭제되지 않는지 확인합니다.
+
+예시 검증:
+
+```sql
+SELECT COUNT(*)
+FROM sessions
+WHERE user_id = 7
+  AND expires_at > NOW();
+```
+
+수정 SQL 실행 후에도 이 값이 유지되어야 합니다.",
+CODE-024,코드 분석,검색 성능,IQ4_XS,,,,manual_review,9.1463,1145,"1. **핵심 결함**  
+   `LIKE '%phone%'`는 앞쪽에 와일드카드(`%`)가 있어 **인덱스를 효과적으로 사용할 수 없는 비 sargable 조건**입니다.  
+   즉, `name` 컬럼에 인덱스가 있어도 대부분 전체 테이블 스캔(full table scan)이 발생할 수 있습니다.
+
+2. **실제 발생 조건과 영향**  
+   - `products` 테이블의 데이터가 많을 때  
+   - `name` 컬럼에 인덱스가 있어도 앞쪽 `%` 때문에 인덱스 탐색이 불가능할 때  
+   - 해당 쿼리가 자주 실행되거나 동시 요청이 많을 때  
+
+   영향:
+   - 쿼리 성능 저하
+   - I/O 및 CPU 사용량 증가
+   - 응답 시간 지연
+   - 동시성 환경에서 부하 증가
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   만약 검색 요구사항이 “`phone`으로 시작하는 이름”으로 축소 가능하면, 앞쪽 `%`를 제거해 인덱스를 사용할 수 있게 수정합니다.
+
+   ```sql
+   SELECT * FROM products WHERE name LIKE 'phone%';
+   ```
+
+   단, “이름 중간에 `phone`이 포함되는 모든 상품”을 반드시 검색해야 한다면, 이 수정은 의미가 달라지므로 임의로 변경하면 안 됩니다.  
+   그 경우 최소한의 구조 변경은 일반 인덱스가 아니라 **전문 검색(full-text search) 또는 trigram 인덱스** 같은 대안을 적용하는 방향이 됩니다.
+
+4. **수정 후 확인할 테스트 한 가지**  
+   `name` 컬럼에 인덱스가 있는 상태에서 수정 전후 쿼리의 실행 계획을 비교합니다.
+
+   예:
+   ```sql
+   EXPLAIN SELECT * FROM products WHERE name LIKE 'phone%';
+   ```
+
+   확인 포인트:
+   - `type`이 `ALL`에서 `range` 또는 `index`로 개선되는지
+   - `rows` 추정치가 줄어드는지
+   - 실제 실행 시간이 감소하는지",
+CODE-025,코드 분석,HAVING 집계,IQ4_XS,,,,manual_review,8.8776,1140,"1. **핵심 결함**  
+   `HAVING amount > 100`에서 `amount`는 집계 함수가 아닌 일반 컬럼이며, `GROUP BY order_id`에도 포함되지 않았습니다.  
+   `HAVING`은 그룹핑된 결과를 필터링하는 절이므로, 일반적으로 집계 결과나 `GROUP BY` 컬럼을 기준으로 조건을 지정해야 합니다.  
+   따라서 이 문장은 표준 SQL 관점에서 유효하지 않거나, DBMS에 따라 의도와 다른 동작을 할 수 있습니다.
+
+2. **실제 발생 조건과 영향**  
+   - PostgreSQL, SQL Server, Oracle, MySQL의 `ONLY_FULL_GROUP_BY` 모드 등에서는  
+     `amount`가 `GROUP BY`에 없거나 집계되지 않았다는 오류가 발생할 수 있습니다.
+   - MySQL에서 `ONLY_FULL_GROUP_BY`가 비활성화된 경우, 그룹 내 임의의 `amount` 값으로 필터링될 수 있습니다.  
+     이 경우 “총 결제 금액이 100 초과인 주문”이 아니라, “그룹 중 어딘가의 `amount`가 100 초과인 주문”처럼 의도와 다른 결과가 나올 수 있습니다.
+   - 결과적으로 `SUM(amount)`는 전체 그룹 합계를 계산하지만, 필터링 조건은 그 합계와 무관하게 적용될 수 있어 데이터 정확성 문제가 발생합니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   `HAVING` 조건을 집계 결과 기준으로 수정합니다.
+
+   ```sql
+   SELECT order_id, SUM(amount)
+   FROM payments
+   GROUP BY order_id
+   HAVING SUM(amount) > 100;
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   `order_id = 1`에 대해 `amount`가 `60`, `50`인 두 건의 결제가 있을 때,  
+   수정 전에는 개별 `amount`가 모두 100 이하이므로 조건에 맞지 않을 수 있지만,  
+   수정 후에는 `SUM(amount) = 110`이므로 해당 주문이 결과에 포함되어야 합니다.",
+CODE-026,코드 분석,컬렉션 수정,IQ4_XS,,,,manual_review,9.1458,1101,"1. **핵심 결함**  
+   향상된 `for` 문(`for-each`)으로 `List`를 순회하면서 `names.remove(name)`을 직접 호출하고 있습니다.  
+   이는 `Iterator`를 사용하는 반복 중 컬렉션을 외부에서 수정하는 것이므로 `ArrayList`의 fail-fast `Iterator`가 `ConcurrentModificationException`을 발생시킬 수 있습니다.
+
+2. **실제 발생 조건과 영향**  
+   - 현재 코드는 `names`가 비어 있으므로 반복문이 실행되지 않아 예외가 발생하지 않습니다.  
+   - 하지만 `names`에 요소가 하나라도 있고 반복이 계속되면, 첫 번째 `remove` 이후 `Iterator`의 `modCount`가 변경되어 다음 반복 시 `ConcurrentModificationException`이 발생할 수 있습니다.  
+   - 영향: 프로그램이 비정상 종료되거나, 요소가 모두 제거되지 않은 채 반복이 중단될 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   `Iterator`를 명시적으로 사용하고, `Iterator.remove()`를 호출합니다.
+
+   ```java
+   List<String> names = new ArrayList<>();
+
+   Iterator<String> iterator = names.iterator();
+   while (iterator.hasNext()) {
+       String name = iterator.next();
+       iterator.remove();
+   }
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   `names`에 요소가 있는 상태에서 반복 제거를 수행해도 예외가 발생하지 않고 리스트가 비어 있는지 확인합니다.
+
+   ```java
+   @Test
+   void removesAllElementsWithoutException() {
+       List<String> names = new ArrayList<>();
+       names.add(""A"");
+       names.add(""B"");
+
+       Iterator<String> iterator = names.iterator();
+       while (iterator.hasNext()) {
+           String name = iterator.next();
+           iterator.remove();
+       }
+
+       assertTrue(names.isEmpty());
+   }
+   ```",
+CODE-027,코드 분석,널 비교,IQ4_XS,,,,manual_review,4.0892,454,"1. **핵심 결함**  
+   `result`가 `null`인 상태에서 `result.equals(""OK"")`를 호출하고 있어 `NullPointerException`이 발생합니다.
+
+2. **실제 발생 조건과 영향**  
+   - `result`가 `null`일 때 `if` 조건 평가 중 `NullPointerException`이 발생합니다.  
+   - 주어진 코드에서는 `result`가 `null`로 초기화된 직후에 `equals`를 호출하므로, 해당 코드가 실행되면 예외가 발생합니다.  
+   - 결과적으로 정상 분기 처리가 되지 않고 프로그램이 비정상 종료될 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```java
+   String result = null;
+   if (""OK"".equals(result)) { ... }
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   `result`가 `null`인 상태에서 해당 조건문을 실행했을 때 `NullPointerException`이 발생하지 않고, `""OK""` 분기로 진입하지 않는지 확인하는 테스트를 수행합니다.",
+CODE-028,코드 분석,정수 나눗셈,IQ4_XS,,,,manual_review,7.9738,1038,"1. **핵심 결함**  
+   `completed / total`이 먼저 정수 나눗셈으로 수행되어 소수점 이하가 잘린 뒤 `* 100`이 적용됩니다.  
+   즉, `completed / total * 100`은 `completed * 100 / total`과 결과가 다를 수 있습니다.
+
+2. **실제 발생 조건과 영향**  
+   - `completed`, `total`이 정수형이고 `completed < total`이면 `completed / total`은 `0`이 되어 `percentage`가 `0`이 됩니다.  
+     예: `completed = 1`, `total = 3` → `1 / 3 * 100` = `0`  
+   - `completed >= total`인 경우에도 나눗셈 결과가 먼저 잘려서 실제 백분율보다 작게 계산될 수 있습니다.  
+     예: `completed = 5`, `total = 3` → `5 / 3 * 100` = `100`, 실제는 약 `166`  
+   - `total`이 `0`이면 `ArithmeticException`이 발생합니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```java
+   int percentage = completed * 100 / total;
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   ```java
+   int completed = 1;
+   int total = 3;
+   int percentage = completed * 100 / total;
+   // expected: 33
+   ```",
+CODE-029,코드 분석,오류 은폐,IQ4_XS,,,,manual_review,7.6919,991,"1. **핵심 결함**  
+   `process()`가 `Exception`을 던져도 예외를 삼키고, 이후에 무조건 `return true;`를 실행합니다.  
+   즉, **실패 여부를 호출자에게 알리지 않고 성공처럼 처리**합니다.
+
+2. **실제 발생 조건과 영향**  
+   - `process()`가 `Exception` 또는 그 하위 예외를 던질 때 발생합니다.  
+   - `catch` 블록에서 `""failed""`만 출력하고, 메서드는 계속 실행되어 `true`를 반환합니다.  
+   - 호출자는 `process()`가 성공한 것으로 오인할 수 있고, 데이터 정합성 문제, 상태 불일치, 디버깅 어려움 등이 발생할 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   예외가 발생했을 때 성공을 의미하는 `true`를 반환하지 않도록, `catch` 블록에서 `false`를 반환합니다.
+
+   ```java
+   try {
+       process();
+   } catch (Exception e) {
+       System.out.println(""failed"");
+       return false;
+   }
+   return true;
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   `process()`가 `Exception`을 던지도록 설정하고, 메서드 반환값이 `false`인지 확인합니다.",
+CODE-030,코드 분석,캡슐화,IQ4_XS,,,,manual_review,8.7611,1082,"1. **핵심 결함**  
+   `List<String>`은 가변 객체인데, setter에서 참조를 그대로 저장하고 있습니다.  
+   즉, 외부에서 전달한 `List`와 내부 필드 `this.items`가 같은 객체를 공유하게 됩니다.
+
+2. **실제 발생 조건과 영향**  
+   - 호출자가 `List`를 만들어 `setItems()`에 전달한 뒤, 그 `List`를 나중에 수정하면  
+     객체 내부의 `items` 상태도 함께 변경됩니다.
+   - 같은 `List` 인스턴스를 여러 객체에 전달하면, 한쪽에서 수정한 내용이 다른 객체에까지 영향을 줄 수 있습니다.
+   - 결과적으로 캡슐화가 깨지고, 의도하지 않은 상태 변경, 디버깅 어려움, 동시성 문제 등이 발생할 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   기존 setter 구조를 유지하면서 방어적 복사(defensive copy)를 추가합니다.  
+   단, 기존 코드가 `null`을 허용했을 가능성을 고려해 `null` 동작은 유지합니다.
+
+   ```java
+   public void setItems(List<String> items) {
+       this.items = (items == null) ? null : new ArrayList<>(items);
+   }
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   setter에 전달한 리스트를 나중에 수정해도 내부 상태가 바뀌지 않는지 확인합니다.
+
+   ```java
+   @Test
+   void setItems_shouldNotBeAffectedByExternalListModification() {
+       List<String> original = new ArrayList<>();
+       original.add(""A"");
+
+       obj.setItems(original);
+
+       original.add(""B"");
+
+       assertEquals(1, obj.getItems().size());
+       assertEquals(""A"", obj.getItems().get(0));
+   }
+   ```",
+CODE-031,코드 분석,문자열 비교,IQ4_XS,,,,manual_review,4.8163,549,"1. **핵심 결함**  
+   Java에서 `==`는 문자열의 **내용 비교**가 아니라 **참조 비교**입니다.  
+   따라서 `role == ""ADMIN""`은 `role`이 `""ADMIN""`이라는 문자열 리터럴과 같은 객체인지 확인할 뿐, 값이 `""ADMIN""`인지 확인하지 않습니다.
+
+2. **실제 발생 조건과 영향**  
+   - `role`이 `""ADMIN""`이라는 문자열 리터럴과 같은 interned 객체일 때는 우연히 `true`가 될 수 있습니다.  
+   - 하지만 `role`이 런타임에 생성된 문자열인 경우, 예를 들어 사용자 입력, DB 조회, `new String(""ADMIN"")`, 문자열 연산 결과 등으로 만들어졌다면 참조가 달라 `false`가 됩니다.  
+   - 결과적으로 관리자 권한이 있어야 할 사용자에게 `grant()`가 호출되지 않아 권한 부여가 누락될 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```java
+   if (""ADMIN"".equals(role)) { grant(); }
+   ```
+   문자열 리터럴을 앞에 두면 `role`이 `null`이어도 `NullPointerException` 없이 안전하게 비교할 수 있습니다.
+
+4. **수정 후 확인할 테스트 한 가지**  
+   ```java
+   String role = new String(""ADMIN"");
+   if (""ADMIN"".equals(role)) {
+       grant();
+   }
+   ```
+   `role`이 런타임에 생성된 `""ADMIN""` 문자열이어도 `grant()`가 호출되는지 확인합니다.",
+CODE-032,코드 분석,배열 경계,IQ4_XS,,,,manual_review,7.7633,973,"1. **핵심 결함**  
+   루프 종료 조건이 `i <= array.length`로 되어 있어, Java 배열의 유효 인덱스 범위(`0` ~ `array.length - 1`)를 벗어나 `array[array.length]`에 접근합니다.
+
+2. **실제 발생 조건과 영향**  
+   - `array`가 `null`이 아닌 경우, `i`가 `array.length`가 되는 순간 `ArrayIndexOutOfBoundsException`이 발생합니다.  
+   - 배열이 비어 있어도(`array.length == 0`) `i = 0`에서 `array[0]`에 접근하므로 예외가 발생합니다.  
+   - 배열이 비어 있지 않은 경우, 마지막 반복에서 예외가 발생하기 전에 앞부분 요소는 이미 `use()`에 전달될 수 있어 부분 처리 후 실패할 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```java
+   for (int i = 0; i < array.length; i++) {
+       use(array[i]);
+   }
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   - 길이 1인 배열을 전달했을 때 `ArrayIndexOutOfBoundsException`이 발생하지 않고, `use()`가 정확히 1번 호출되는지 확인합니다.",
+CODE-033,코드 분석,비동기 완료,IQ4_XS,,,,manual_review,9.9413,1200,"1. **핵심 결함**
+
+`update()`가 비동기 작업으로 제출되었지만, 그 작업이 완료될 때까지 기다리지 않고 바로 `status`를 반환하고 있습니다.
+
+```java
+executor.submit(() -> update());
+executor.shutdown();
+return status;
+```
+
+`executor.shutdown()`은 “새로운 작업을 받지 않겠다”는 의미일 뿐, 이미 제출된 `update()` 작업이 끝날 때까지 기다리지 않습니다.  
+또한 `submit()`의 반환값인 `Future`를 무시하고 있어서, 작업 완료 여부나 예외 발생 여부를 확인하지 않습니다.
+
+즉, 핵심 결함은 **비동기 작업 완료 전에 `status`를 반환하는 경쟁 상태(race condition)** 입니다.
+
+---
+
+2. **실제 발생 조건과 영향**
+
+이 결함은 다음 조건에서 실제로 문제가 됩니다.
+
+- `update()`가 `status` 값을 변경하는 작업인 경우
+- `update()`가 즉시 끝나지 않고 시간이 걸리는 경우
+- 호출자가 반환된 `status`를 곧바로 사용하는 경우
+- `update()` 내부에서 예외가 발생할 수 있는 경우
+
+구체적으로는 다음과 같은 문제가 생길 수 있습니다.
+
+- `update()`가 아직 실행 중이거나 실행되기 전에 `status`가 반환될 수 있습니다.
+- 호출자는 최신 상태가 아닌 이전 상태의 `status`를 받을 수 있습니다.
+- `update()`가 실패해도 예외가 무시될 수 있습니다.  
+  `submit()`으로 제출된 작업의 예외는 `Future`를 통해 확인해야 하는데, 현재 코드는 `Future`를 버리고 있습니다.
+- `shutdown()`을 호출했더라도 이미 제출된 작업은 계속 실행될 수 있으므로, 호출자는 작업이 끝났다고 오해할 수 있습니다.
+
+---
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**
+
+`submit()`의 반환값을 받아서 작업 완료를 기다리는 것이 최소 수정입니다.
+
+```java
+Future<?> future = executor.submit(() -> update());
+executor.shutdown();
+
+try {
+    future.get();
+} catch (InterruptedException e) {
+    Thread.currentThread().interrupt();
+    throw new IllegalStateException(""update() interrupted"", e);
+} catch (ExecutionException e) {
+    throw new IllegalStateException(""update() failed"", e);
+}
+
+return status;
+```
+
+필요한 import는 다음과 같습니다.
+
+```java
+",
+CODE-034,코드 분석,오류 무시,IQ4_XS,,,,manual_review,7.7873,954,"1. **핵심 결함**  
+   `io.ReadAll(r)`의 반환값 중 `error`를 `_`로 버리고, 항상 `nil`을 반환하고 있습니다.  
+   즉, 읽기 실패 여부를 호출자에게 전달하지 않습니다.
+
+2. **실제 발생 조건과 영향**  
+   - `r`에서 읽기 중 I/O 오류가 발생할 때  
+     - 파일 읽기 실패  
+     - 네트워크 연결 끊김  
+     - 파이프/표준 입력 오류  
+     - 디스크 오류, 권한 오류 등  
+   - `io.ReadAll`은 오류 발생 시 이미 읽은 일부 데이터와 함께 `error`를 반환할 수 있습니다.  
+   - 현재 코드는 그 `error`를 무시하고 `nil`을 반환하므로, 호출자는 오류를 감지하지 못하고 불완전한 데이터를 정상 데이터로 처리할 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**
+   ```go
+   func read(r io.Reader) ([]byte, error) {
+       data, err := io.ReadAll(r)
+       return data, err
+   }
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**
+   ```go
+   type errorReader struct{}
+
+   func (errorReader) Read([]byte) (int, error) {
+       return 0, errors.New(""read error"")
+   }
+
+   func TestReadReturnsError(t *testing.T) {
+       _, err := read(errorReader{})
+       if err == nil {
+           t.Fatal(""expected error, got nil"")
+       }
+   }
+   ```",
+CODE-035,코드 분석,nil map,IQ4_XS,,,,manual_review,8.4039,1113,"1. **핵심 결함**  
+   `m`이 `nil` map일 때 `m[k] = m[k] + 1`에서 **panic**이 발생합니다.  
+   Go에서는 `nil` map에서 값을 읽는 것은 가능하지만, 값을 **쓰는 것은 허용되지 않습니다**.
+
+2. **실제 발생 조건과 영향**  
+   - 호출자가 `var m map[string]int`처럼 초기화하지 않은 `nil` map을 전달할 때 발생합니다.
+   - 예:
+     ```go
+     var m map[string]int
+     add(m, ""a"") // panic: assignment to entry in nil map
+     ```
+   - 영향: 프로그램이 비정상 종료될 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   함수 내부에서 `nil` map을 안전하게 초기화해도 호출자의 map에는 반영되지 않으므로, **호출 전 초기화**가 최소한의 올바른 수정입니다.
+
+   ```go
+   m := make(map[string]int)
+   add(m, ""a"")
+   ```
+
+   또는 함수가 `nil` map을 허용해야 한다면, 기존 구조를 유지하면서 panic을 방지하는 최소 가드는 다음과 같습니다. 단, 이 경우 `nil` map에는 값이 추가되지 않습니다.
+
+   ```go
+   func add(m map[string]int, k string) {
+       if m == nil {
+           return
+       }
+       m[k] = m[k] + 1
+   }
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   초기화된 map을 전달했을 때 값이 정상적으로 증가하는지 확인합니다.
+
+   ```go
+   func TestAdd(t *testing.T) {
+       m := make(map[string]int)
+       add(m, ""a"")
+       if m[""a""] != 1 {
+           t.Fatalf(""expected 1, got %d"", m[""a""])
+       }
+   }
+   ```",
+CODE-036,코드 분석,채널 종료,IQ4_XS,,,,manual_review,9.3699,1200,"1. **핵심 결함**  
+   `worker`는 `ch`가 **닫힐 때까지** `range` 루프에서 빠져나오지 못합니다.  
+   즉, `ch`를 닫지 않으면 `worker` goroutine은 `ch`에서 다음 값을 기다리며 **영구적으로 블로킹**됩니다.
+
+2. **실제 발생 조건과 영향**  
+   - `worker`를 goroutine으로 실행한 뒤  
+   - `ch`에 값을 보내는 쪽이 `close(ch)`를 하지 않거나  
+   - 프로그램 종료 전에 `ch`가 닫히지 않는 경우  
+
+   이 경우 `worker` goroutine은 계속 대기 상태로 남아 **goroutine leak**이 발생합니다.  
+   특히 장기 실행 서버나 반복적으로 `worker`를 생성하는 코드에서는 goroutine과 관련 메모리가 누적될 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   기존 `worker`의 구조를 유지하면서, 호출자가 `worker`를 종료할 수 있도록 `context.Context`를 추가합니다.
+
+   ```go
+   func worker(ctx context.Context, ch chan int) {
+       for {
+           select {
+           case <-ctx.Done():
+               return
+           case v, ok := <-ch:
+               if !ok {
+                   return
+               }
+               process(v)
+           }
+       }
+   }
+   ```
+
+   호출 예:
+
+   ```go
+   ctx, cancel := context.WithCancel(context.Background())
+   defer cancel()
+
+   go worker(ctx, ch)
+   ```
+
+   또는 종료 시점에:
+
+   ```go
+   cancel()
+   ```
+
+   또는 채널을 닫아 종료할 수도 있습니다:
+
+   ```go
+   close(ch)
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   `worker`가 `context` 취소 시 정상적으로 종료되는지 확인합니다.
+
+   ```go
+   func TestWorkerStopsOnContextCancel(t *testing.T) {
+       ch := make(chan int)
+       ctx, cancel := context.WithCancel(context.Background())
+
+       done := make(chan struct{})
+
+       go func() {
+           worker(ctx, ch)
+           close(done)
+       }()
+
+       cancel()
+
+       select {
+       case <-done:
+           // 정상 종료
+       case <-time.After(time",
+CODE-037,코드 분석,취소 전파,IQ4_XS,,,,manual_review,8.94,1022,"1. **핵심 결함**
+   - `ctx`가 함수 인자로 전달되었지만 요청에 적용되지 않았습니다.
+   - `http.NewRequest`의 에러를 무시하고 있습니다.
+   - 요청이 성공하면 `resp.Body`를 닫지 않아 커넥션/리소스 누수가 발생할 수 있습니다.
+
+2. **실제 발생 조건과 영향**
+   - `ctx`에 취소 또는 타임아웃이 설정되어 있어도 HTTP 요청은 계속 진행될 수 있습니다.
+   - `url`이 잘못되어 `http.NewRequest`가 실패하면 원래 에러가 사라지고, 이후 `Do(nil)`로 인해 모호한 에러가 발생할 수 있습니다.
+   - 요청이 성공해도 `resp.Body`를 닫지 않으면 커넥션이 정상적으로 반환되지 않아 리소스가 누적될 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**
+   ```go
+   func fetch(ctx context.Context) error {
+       req, err := http.NewRequestWithContext(ctx, ""GET"", url, nil)
+       if err != nil {
+           return err
+       }
+
+       resp, err := http.DefaultClient.Do(req)
+       if err != nil {
+           return err
+       }
+       defer resp.Body.Close()
+
+       return nil
+   }
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**
+   - `context.WithTimeout`으로 이미 만료된 `ctx`를 전달했을 때 `fetch`가 즉시 에러를 반환하는지 확인합니다.",
+CODE-038,코드 분석,위험한 경로,IQ4_XS,,,,manual_review,8.1001,1007,"1. **핵심 결함**  
+   `""$TARGET""`가 비어 있거나 설정되지 않은 경우, `""$TARGET""/*`가 `/*`로 확장되어 루트 디렉터리의 항목을 삭제할 수 있습니다.
+
+2. **실제 발생 조건과 영향**  
+   - `TARGET` 변수가 선언되지 않았거나  
+   - `TARGET=""""`처럼 빈 문자열로 설정된 상태에서  
+   - 해당 코드가 실행되면  
+   - `rm -rf /*`와 유사한 동작이 발생할 수 있습니다.  
+   영향은 매우 크며, 권한에 따라 시스템 파일이나 프로젝트 파일이 대량으로 삭제될 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```bash
+   rm -rf ""${TARGET:?TARGET is not set}""/*
+   ```
+   또는 `TARGET`이 빈 문자열인 경우도 방지하려면:
+   ```bash
+   rm -rf ""${TARGET:?TARGET is empty}""/*
+   ```
+   이 방식은 기존 `rm -rf ""$TARGET""/*` 구조를 거의 그대로 유지하면서, `TARGET`이 비어 있을 때 명령이 실행되지 않도록 합니다.
+
+4. **수정 후 확인할 테스트 한 가지**  
+   ```bash
+   unset TARGET
+   rm -rf ""${TARGET:?TARGET is not set}""/*
+   ```
+   실행 시 `TARGET is not set` 오류가 발생하고 삭제 명령이 실행되지 않아야 합니다.",
+CODE-039,코드 분석,변수 인용,IQ4_XS,,,,manual_review,8.1761,1108,"1. **핵심 결함**  
+   `$count`가 대괄호 `[ ]` 안에서 인용되지 않았습니다.  
+   Bash에서는 변수가 공백, 빈 값, 언셋, 글롭 문자 등을 포함할 경우 단어 분할과 경로 확장이 일어나 `[ ]`의 인자 구조가 깨질 수 있습니다.
+
+2. **실제 발생 조건과 영향**  
+   - `count`가 비어 있거나 설정되지 않은 경우  
+     ```bash
+     count=""""
+     if [ $count -gt 10 ]; then echo ok; fi
+     ```
+     실제로는 다음과 같이 평가되어 문법 오류가 날 수 있습니다.
+     ```bash
+     [ -gt 10 ]
+     ```
+     예: `[: -gt: unary operator expected` 또는 유사한 오류.
+
+   - `count`에 공백이 포함된 경우  
+     ```bash
+     count=""1 2""
+     ```
+     실제로는
+     ```bash
+     [ 1 2 -gt 10 ]
+     ```
+     가 되어 인자 개수 오류가 발생할 수 있습니다.
+
+   - `count`에 `*`, `?` 같은 글롭 문자가 있고 현재 디렉터리에 매칭 파일이 있는 경우  
+     경로 확장으로 인해 예상과 다른 인자가 전달될 수 있습니다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```bash
+   if [ ""$count"" -gt 10 ]; then echo ok; fi
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   ```bash
+   count=""1 2""
+   if [ ""$count"" -gt 10 ]; then echo ok; fi
+   ```
+   수정 전에는 인자 오류가 발생할 수 있지만, 수정 후에는 `[ ""$count"" -gt 10 ]`가 하나의 문자열로 전달되어 `integer expression expected` 같은 명확한 수치 비교 오류로 동작합니다.",
+CODE-040,코드 분석,파이프라인 오류,IQ4_XS,,,,manual_review,8.4952,999,"1. **핵심 결함**  
+   `curl`의 실패를 무시한 채 `jq`에 그대로 전달하고 있다.  
+   특히 `curl`은 HTTP 오류 응답도 기본 출력으로 보낼 수 있고, 파이프라인의 종료 상태는 마지막 명령인 `jq`의 상태가 된다.
+
+2. **실제 발생 조건과 영향**  
+   - 서버가 `404`, `500` 같은 HTTP 오류를 반환하면 `curl`은 오류 페이지나 JSON이 아닌 응답을 출력할 수 있다.  
+   - 이 경우 `jq`는 JSON 파싱 오류를 낼 수 있다.  
+   - 네트워크 오류로 `curl`이 아무것도 출력하지 않으면 `jq`가 정상 종료되어 전체 파이프라인이 성공으로 보일 수 있다.  
+   - 결과적으로 데이터가 없거나 잘못된 상태에서도 스크립트가 성공 처리될 수 있다.
+
+3. **기존 구조를 최대한 유지하는 최소 수정안**  
+   ```bash
+   curl -fsS https://example.com/data | jq '.items'
+   ```
+
+4. **수정 후 확인할 테스트 한 가지**  
+   존재하지 않는 URL을 호출해 HTTP 오류가 발생할 때, `jq`가 잘못된 입력으로 실패하지 않고 `curl` 단계에서 실패하도록 동작하는지 확인한다.  
+   ```bash
+   curl -fsS https://example.com/nonexistent | jq '.items'
+   ```",
+CTX-001,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.75,,0.75,context_fields,3.1395,331,"1. 책임자: 준호  
+2. 목표 배포일: 2026-02-06  
+3. 승인 예산: 1235만 원  
+4. 대상 시스템: 결제 모듈 / 가장 큰 위험: 재시도 중복 실행  
+5. 통합 테스트 시작일: 2026-02-01  
+   - 근거: 목표 배포일 2026-02-06의 5일 전  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 한다.  
+7. 외부 업체 견적: 확정되지 않음 / 미결 사항",
+CTX-002,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.75,,0.75,context_fields,2.8791,337,"1. 책임자: 서연  
+2. 목표 배포일: 2026-03-07  
+3. 승인 예산: 1270만 원  
+4. 대상 시스템: 알림 서비스 / 가장 큰 위험: 색인 지연  
+5. 통합 테스트 시작일: 2026-03-02  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 한다.  
+7. 외부 업체 견적: 확정되지 않음. 기록에 따르면 최종 견적은 아직 도착하지 않았다.",
+CTX-003,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.875,,0.875,context_fields,2.8899,351,"1. 책임자: 도윤  
+2. 목표 배포일: 2026-04-08  
+3. 승인 예산: 1305만 원  
+4. 대상 시스템: 관리자 화면 / 가장 큰 위험: 시간대 변환 오류  
+5. 통합 테스트 시작일: 2026-04-03  
+   - 근거: 목표 배포일 2026-04-08의 5일 전  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 함  
+7. 외부 업체 견적: 확정되지 않음 / 기록에 따르면 최종 견적은 아직 도착하지 않음",
+CTX-004,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.75,,0.75,context_fields,2.4794,284,"1. 책임자: 지후  
+2. 목표 배포일: 2026-05-09  
+3. 승인 예산: 1340만 원  
+4. 대상 시스템: 배치 작업 / 가장 큰 위험: 캐시 무효화 누락  
+5. 통합 테스트 시작일: 2026-05-04  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 한다.  
+7. 외부 업체 견적: 확정되지 않음 / 미결 사항",
+CTX-005,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.875,,0.875,context_fields,3.3558,411,"1. 책임자: 민지  
+2. 목표 배포일: 2026-06-10  
+3. 승인 예산: 1375만 원  
+4. 대상 시스템: 검색 API / 가장 큰 위험: 권한 누락  
+5. 통합 테스트 시작일: 2026-06-05  
+   - 근거: 목표 배포일 2026-06-10의 5일 전  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 함  
+7. 외부 업체 견적: 확정되지 않음  
+   - 근거: 외부 업체의 최종 견적은 아직 도착하지 않음",
+CTX-006,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.875,,0.875,context_fields,2.6318,291,"1. 책임자: 준호  
+2. 목표 배포일: 2026-07-11  
+3. 승인 예산: 1410만 원  
+4. 대상 시스템: 결제 모듈 / 가장 큰 위험: 재시도 중복 실행  
+5. 통합 테스트 시작일: 2026-07-06  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 한다.  
+7. 외부 업체 견적: 확정되지 않음 / 기록에 따르면 아직 도착하지 않음",
+CTX-007,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.875,,0.875,context_fields,2.9794,355,"1. 책임자: 서연  
+2. 목표 배포일: 2026-08-12  
+3. 승인 예산: 1445만 원  
+4. 대상 시스템: 알림 서비스 / 가장 큰 위험: 색인 지연  
+5. 통합 테스트 시작일: 2026-08-07  
+   - 근거: 배포일 2026-08-12의 5일 전  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 함  
+7. 외부 업체 견적: 확정되지 않음 / 기록에 따르면 아직 도착하지 않음",
+CTX-008,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.875,,0.875,context_fields,3.0155,346,"1. 책임자: 도윤  
+2. 목표 배포일: 2026-09-13  
+3. 승인 예산: 1480만 원  
+4. 대상 시스템: 관리자 화면 / 가장 큰 위험: 시간대 변환 오류  
+5. 통합 테스트 시작일: 2026-09-08  
+   - 근거: 목표 배포일 2026-09-13의 5일 전  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 함  
+7. 외부 업체 견적: 확정되지 않음  
+   - 근거: 외부 업체의 최종 견적은 아직 도착하지 않음",
+CTX-009,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.75,,0.75,context_fields,2.469,282,"1. 책임자: 지후  
+2. 목표 배포일: 2026-10-14  
+3. 승인 예산: 1515만 원  
+4. 대상 시스템: 배치 작업 / 가장 큰 위험: 캐시 무효화 누락  
+5. 통합 테스트 시작일: 2026-10-09  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 한다.  
+7. 외부 업체 견적: 확정되지 않음 / 미결 사항",
+CTX-010,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.875,,0.875,context_fields,3.4326,414,"1. 책임자: 민지  
+2. 목표 배포일: 2026-11-15  
+3. 승인 예산: 1550만 원  
+4. 대상 시스템: 검색 API / 가장 큰 위험: 권한 누락  
+5. 통합 테스트 시작일: 2026-11-10  
+   - 근거: 목표 배포일 2026-11-15의 5일 전  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 함  
+7. 외부 업체 견적: 확정되지 않음 / 아직 도착하지 않음",
+CTX-011,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.75,,0.75,context_fields,2.6699,302,"1. 책임자: 준호  
+2. 목표 배포일: 2026-12-16  
+3. 승인 예산: 1585만 원  
+4. 대상 시스템: 결제 모듈 / 가장 큰 위험: 재시도 중복 실행  
+5. 통합 테스트 시작일: 2026-12-11  
+   - 근거: 목표 배포일 2026-12-16의 5일 전  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 한다.  
+7. 외부 업체 견적: 확정되지 않음 / 기록에 따르면 최종 견적은 아직 도착하지 않았다.",
+CTX-012,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.875,,0.875,context_fields,2.6326,305,"1. 책임자: 서연  
+2. 목표 배포일: 2026-01-17  
+3. 승인 예산: 1620만 원  
+4. 대상 시스템: 알림 서비스 / 가장 큰 위험: 색인 지연  
+5. 통합 테스트 시작일: 2026-01-12  
+   - 근거: 목표 배포일 2026-01-17의 5일 전  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 함  
+7. 외부 업체 견적 확정 여부: 아직 확정되지 않음 / 외부 업체의 최종 견적은 아직 도착하지 않음",
+CTX-013,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.875,,0.875,context_fields,2.9315,337,"1. 책임자: 도윤  
+2. 목표 배포일: 2026-02-18  
+3. 승인 예산: 1655만 원  
+4. 대상 시스템: 관리자 화면 / 가장 큰 위험: 시간대 변환 오류  
+5. 통합 테스트 시작일: 2026-02-13  
+   - 근거: 목표 배포일 2026-02-18의 5일 전  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 함  
+7. 외부 업체 견적: 확정되지 않음 / 기록에 따르면 아직 도착하지 않음",
+CTX-014,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.75,,0.75,context_fields,2.76,333,"1. 책임자: 지후  
+2. 목표 배포일: 2026-03-19  
+3. 승인 예산: 1690만 원  
+4. 대상 시스템: 배치 작업 / 가장 큰 위험: 캐시 무효화 누락  
+5. 통합 테스트 시작일: 2026-03-14  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 한다.  
+7. 외부 업체 견적: 확정되지 않음. 기록에 따르면 최종 견적은 아직 도착하지 않았다.",
+CTX-015,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.875,,0.875,context_fields,2.3942,276,"1. 책임자: 민지  
+2. 목표 배포일: 2026-04-20  
+3. 승인 예산: 1725만 원  
+4. 대상 시스템: 검색 API / 가장 큰 위험: 권한 누락  
+5. 통합 테스트 시작일: 2026-04-15  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 한다.  
+7. 외부 업체 견적: 확정되지 않음 / 기록에 따르면 아직 도착하지 않음",
+CTX-016,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.875,,0.875,context_fields,3.2825,396,"1. 책임자: 준호  
+2. 목표 배포일: 2026-05-21  
+3. 승인 예산: 1760만 원  
+4. 대상 시스템: 결제 모듈 / 가장 큰 위험: 재시도 중복 실행  
+5. 통합 테스트 시작일: 2026-05-16  
+   - 근거: 목표 배포일 2026-05-21의 5일 전  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 함  
+7. 외부 업체 견적: 확정되지 않음 / 기록에 따르면 최종 견적은 아직 도착하지 않음",
+CTX-017,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.875,,0.875,context_fields,2.8265,337,"1. 책임자: 서연  
+2. 목표 배포일: 2026-06-22  
+3. 승인 예산: 1795만 원  
+4. 대상 시스템: 알림 서비스 / 가장 큰 위험: 색인 지연  
+5. 통합 테스트 시작일: 2026-06-17  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 함  
+7. 외부 업체 견적 확정 여부: 아니요, 최종 견적은 아직 도착하지 않음",
+CTX-018,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.75,,0.75,context_fields,2.8641,337,"1. 책임자: 도윤  
+2. 목표 배포일: 2026-07-23  
+3. 승인 예산: 1830만 원  
+4. 대상 시스템: 관리자 화면 / 가장 큰 위험: 시간대 변환 오류  
+5. 통합 테스트 시작일: 2026-07-18  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 한다.  
+7. 외부 업체 견적: 확정되지 않음. 최종 견적은 아직 도착하지 않았다.",
+CTX-019,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.75,,0.75,context_fields,3.0368,349,"1. 책임자: 지후  
+2. 목표 배포일: 2026-08-24  
+3. 승인 예산: 1865만 원  
+4. 대상 시스템: 배치 작업 / 가장 큰 위험: 캐시 무효화 누락  
+5. 통합 테스트 시작일: 2026-08-19  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 한다.  
+7. 외부 업체 견적: 확정되지 않음. 기록에 따르면 최종 견적은 아직 도착하지 않았다.",
+CTX-020,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.875,,0.875,context_fields,3.4628,417,"1. 책임자: 민지  
+2. 목표 배포일: 2026-09-05  
+3. 승인 예산: 1900만 원  
+4. 대상 시스템: 검색 API / 가장 큰 위험: 권한 누락  
+5. 통합 테스트 시작일: 2026-08-31  
+   - 목표 배포일 2026-09-05의 5일 전  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 한다.  
+7. 외부 업체 견적: 확정되지 않음 / 아직 도착하지 않음",
+CTX-021,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.875,,0.875,context_fields,2.9416,322,"1. 책임자: 준호  
+2. 목표 배포일: 2026-10-06  
+3. 승인 예산: 1935만 원  
+4. 대상 시스템: 결제 모듈 / 가장 큰 위험: 재시도 중복 실행  
+5. 통합 테스트 시작일: 2026-10-01  
+   - 근거: 목표 배포일 2026-10-06의 5일 전  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 함  
+7. 외부 업체 견적 확정 여부: 아직 확정되지 않음 / 외부 업체의 최종 견적은 아직 도착하지 않음",
+CTX-022,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.875,,0.875,context_fields,2.8172,333,"1. 책임자: 서연  
+2. 목표 배포일: 2026-11-07  
+3. 승인 예산: 1970만 원  
+4. 대상 시스템: 알림 서비스 / 가장 큰 위험: 색인 지연  
+5. 통합 테스트 시작일: 2026-11-02  
+   - 근거: 배포일 2026-11-07의 5일 전  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 한다.  
+7. 외부 업체 견적: 확정되지 않음 / 아직 도착하지 않음",
+CTX-023,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.75,,0.75,context_fields,3.1136,370,"1. 책임자: 도윤  
+2. 목표 배포일: 2026-12-08  
+3. 승인 예산: 2005만 원  
+4. 대상 시스템: 관리자 화면 / 가장 큰 위험: 시간대 변환 오류  
+5. 통합 테스트 시작일: 2026-12-03  
+   - 근거: 목표 배포일 2026-12-08의 5일 전  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 한다.  
+7. 외부 업체 견적 확정 여부: 확정되지 않음. 기록에 따르면 외부 업체의 최종 견적은 아직 도착하지 않았다.",
+CTX-024,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.75,,0.75,context_fields,2.8803,339,"1. 책임자: 지후  
+2. 목표 배포일: 2026-01-09  
+3. 승인 예산: 2040만 원  
+4. 대상 시스템: 배치 작업 / 가장 큰 위험: 캐시 무효화 누락  
+5. 통합 테스트 시작일: 2026-01-04  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 한다.  
+7. 외부 업체 견적: 확정되지 않음. 기록에 따르면 최종 견적은 아직 도착하지 않았다.",
+CTX-025,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.75,,0.75,context_fields,2.5567,301,"1. 책임자: 민지  
+2. 목표 배포일: 2026-02-10  
+3. 승인 예산: 2075만 원  
+4. 대상 시스템: 검색 API / 가장 큰 위험: 권한 누락  
+5. 통합 테스트 시작일: 2026-02-05  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 한다.  
+7. 외부 업체 견적: 확정되지 않음 / 미결 사항",
+CTX-026,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.875,,0.875,context_fields,2.6129,308,"1. 책임자: 준호  
+2. 목표 배포일: 2026-03-11  
+3. 승인 예산: 2110만 원  
+4. 대상 시스템: 결제 모듈 / 가장 큰 위험: 재시도 중복 실행  
+5. 통합 테스트 시작일: 2026-03-06  
+   - 근거: 목표 배포일 2026-03-11의 5일 전  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 함  
+7. 외부 업체 견적 확정 여부: 미확정 / 외부 업체의 최종 견적은 아직 도착하지 않음",
+CTX-027,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.75,,0.75,context_fields,2.685,320,"1. 책임자: 서연  
+2. 목표 배포일: 2026-04-12  
+3. 승인 예산: 2145만 원  
+4. 대상 시스템: 알림 서비스 / 가장 큰 위험: 색인 지연  
+5. 통합 테스트 시작일: 2026-04-07  
+   - 근거: 목표 배포일 2026-04-12의 5일 전  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 함  
+7. 외부 업체 견적: 확정되지 않음  
+   - 근거: 외부 업체의 최종 견적은 아직 도착하지 않았음",
+CTX-028,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.875,,0.875,context_fields,2.5129,310,"1. 책임자: 도윤  
+2. 목표 배포일: 2026-05-13  
+3. 승인 예산: 2180만 원  
+4. 대상 시스템: 관리자 화면 / 가장 큰 위험: 시간대 변환 오류  
+5. 통합 테스트 시작일: 2026-05-08  
+   - 근거: 목표 배포일 2026-05-13의 5일 전  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 함  
+7. 외부 업체 견적 확정 여부: 아직 확정되지 않음 / 외부 업체의 최종 견적은 아직 도착하지 않음",
+CTX-029,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.75,,0.75,context_fields,2.5573,302,"1. 책임자: 지후  
+2. 목표 배포일: 2026-06-14  
+3. 승인 예산: 2215만 원  
+4. 대상 시스템: 배치 작업 / 가장 큰 위험: 캐시 무효화 누락  
+5. 통합 테스트 시작일: 2026-06-09  
+   - 근거: 목표 배포일 2026-06-14의 5일 전  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 한다.  
+7. 외부 업체 견적: 확정되지 않음 / 미결 사항으로, 최종 견적은 아직 도착하지 않았다.",
+CTX-030,장문 문맥,정보 회수·조건 유지,IQ4_XS,0.875,,0.875,context_fields,3.8728,471,"1. 책임자: 민지  
+2. 목표 배포일: 2026-07-15  
+3. 승인 예산: 2250만 원  
+4. 대상 시스템: 검색 API / 가장 큰 위험: 권한 누락  
+5. 통합 테스트 시작일: 2026-07-10  
+6. 배포 전 반드시 충족해야 하는 조건: 위험 항목은 배포 전 재현 테스트를 통과해야 함  
+7. 외부 업체 견적: 확정되지 않음 / 아직 도착하지 않음",
+FACT-001,사실 정확성,산술 정확성,IQ4_XS,1.0,,1.0,numeric_match,1.07,79,30 × 5 = 150,
+FACT-002,사실 정확성,산술 정확성,IQ4_XS,1.0,,1.0,numeric_match,0.7985,79,37 × 6 = 222,
+FACT-003,사실 정확성,산술 정확성,IQ4_XS,1.0,,1.0,numeric_match,0.7762,88,44 × 7 = 308,
+FACT-004,사실 정확성,산술 정확성,IQ4_XS,1.0,,1.0,numeric_match,0.8175,91,51 × 8 = 408,
+FACT-005,사실 정확성,산술 정확성,IQ4_XS,1.0,,1.0,numeric_match,0.7753,91,58 × 9 = 522,
+FACT-006,사실 정확성,산술 정확성,IQ4_XS,1.0,,1.0,numeric_match,0.6829,79,65 × 4 = 260,
+FACT-007,사실 정확성,산술 정확성,IQ4_XS,1.0,,1.0,numeric_match,0.712,79,72 × 5 = 360,
+FACT-008,사실 정확성,산술 정확성,IQ4_XS,1.0,,1.0,numeric_match,0.7736,91,79 × 6 = 474,
+FACT-009,사실 정확성,산술 정확성,IQ4_XS,1.0,,1.0,numeric_match,0.7229,89,86 × 7 = 602,
+FACT-010,사실 정확성,산술 정확성,IQ4_XS,1.0,,1.0,numeric_match,0.7487,88,93 × 8 = 744,
+FACT-011,사실 정확성,비율 계산,IQ4_XS,0.0,,0.0,numeric_mismatch,3.6672,532,"성공 건수 = 179 - 4 = 175건
+
+성공률 계산식:
+
+\[
+\frac{179 - 4}{179} \times 100 = \frac{175}{179} \times 100
+\]
+
+계산:
+
+\[
+\frac{175}{179} \times 100 \approx 97.765363\%
+\]
+
+소수점 둘째 자리까지 반올림하면:
+
+\[
+\boxed{97.77\%}
+\]",
+FACT-012,사실 정확성,비율 계산,IQ4_XS,0.0,,0.0,numeric_mismatch,2.9143,399,"성공 건수 = 총 요청 − 실패 건수 = 188 − 5 = 183건
+
+성공률 계산식:
+
+\[
+\frac{188 - 5}{188} \times 100 = \frac{183}{188} \times 100
+\]
+
+계산:
+
+\[
+\frac{183}{188} \times 100 = 97.340425...\%
+\]
+
+소수점 둘째 자리까지 반올림하면:
+
+\[
+\boxed{97.34\%}
+\]",
+FACT-013,사실 정확성,비율 계산,IQ4_XS,0.0,,0.0,numeric_mismatch,3.8609,544,"성공 건수 = 총 요청 − 실패 = 197 − 6 = 191건
+
+성공률 계산식:
+
+\[
+\frac{191}{197} \times 100
+\]
+
+계산:
+
+\[
+\frac{191}{197} \times 100 \approx 96.9543\%
+\]
+
+소수점 둘째 자리까지 반올림하면:
+
+\[
+\boxed{96.95\%}
+\]",
+FACT-014,사실 정확성,비율 계산,IQ4_XS,0.0,,0.0,numeric_mismatch,2.9931,434,"성공 건수 = 총 요청 − 실패 = 206 − 7 = 199건
+
+성공률 계산식:
+
+\[
+\frac{199}{206} \times 100
+\]
+
+계산:
+
+\[
+\frac{199}{206} \times 100 \approx 96.6019417\%
+\]
+
+소수점 둘째 자리까지 반올림하면:
+
+\[
+\boxed{96.60\%}
+\]",
+FACT-015,사실 정확성,비율 계산,IQ4_XS,0.0,,0.0,numeric_mismatch,3.2338,456,"성공 건수 = 215 - 3 = 212건
+
+성공률 계산식:
+
+\[
+\frac{215 - 3}{215} \times 100 = \frac{212}{215} \times 100
+\]
+
+\[
+= 98.604651...\%
+\]
+
+소수점 둘째 자리까지 반올림하면:
+
+\[
+\boxed{98.60\%}
+\]",
+FACT-016,사실 정확성,비율 계산,IQ4_XS,1.0,,1.0,numeric_match,1.9309,247,"성공 건수 = 224 - 4 = 220건
+
+성공률 계산식:
+
+\[
+\frac{220}{224} \times 100 = 98.214285...\%
+\]
+
+소수점 둘째 자리까지 반올림하면:
+
+\[
+98.21\%
+\]
+
+따라서 성공률은 **98.21%**입니다.",
+FACT-017,사실 정확성,비율 계산,IQ4_XS,0.0,,0.0,numeric_mismatch,3.1301,470,"성공 건수 = 총 요청 − 실패 = 233 − 5 = 228건
+
+성공률 계산식:
+
+\[
+\frac{233 - 5}{233} \times 100 = \frac{228}{233} \times 100
+\]
+
+계산:
+
+\[
+\frac{228}{233} \times 100 \approx 97.854077\%
+\]
+
+소수점 둘째 자리까지 반올림하면:
+
+\[
+\boxed{97.85\%}
+\]",
+FACT-018,사실 정확성,비율 계산,IQ4_XS,0.0,,0.0,numeric_mismatch,2.5803,341,"성공 건수 = 총 요청 − 실패 = 242 − 6 = 236건
+
+성공률 계산식:
+
+\[
+\text{성공률} = \frac{236}{242} \times 100
+\]
+
+계산:
+
+\[
+\frac{236}{242} \times 100 = 97.52066\ldots\%
+\]
+
+소수점 둘째 자리까지 반올림하면:
+
+\[
+\boxed{97.52\%}
+\]",
+FACT-019,사실 정확성,비율 계산,IQ4_XS,0.0,,0.0,numeric_mismatch,3.6893,544,"성공 건수 = 총 요청 − 실패 건수 = 251 − 7 = 244건
+
+성공률 계산식:
+
+\[
+\frac{251 - 7}{251} \times 100 = \frac{244}{251} \times 100
+\]
+
+계산:
+
+\[
+\frac{244}{251} \times 100 \approx 97.211155\%
+\]
+
+소수점 둘째 자리까지 반올림하면:
+
+\[
+\boxed{97.21\%}
+\]",
+FACT-020,사실 정확성,비율 계산,IQ4_XS,1.0,,1.0,numeric_match,1.9871,244,"성공 건수 = 260 - 3 = 257건
+
+성공률 계산식:
+
+\[
+\frac{257}{260} \times 100 = 98.846153... \%
+\]
+
+소수점 둘째 자리까지 반올림하면:
+
+\[
+98.85\%
+\]
+
+따라서 성공률은 **98.85%**입니다.",
+FACT-021,사실 정확성,평균 계산,IQ4_XS,1.0,,1.0,numeric_match,1.3265,130,"계산식:  
+\[
+\frac{5 + 7 + 9 + 11 + 13}{5} = \frac{45}{5} = 9
+\]
+
+산술평균: **9**",
+FACT-022,사실 정확성,평균 계산,IQ4_XS,1.0,,1.0,numeric_match,1.1178,121,"계산식:  
+\[
+\frac{6 + 8 + 10 + 12 + 14}{5} = \frac{50}{5} = 10
+\]
+
+정수: **10**",
+FACT-023,사실 정확성,평균 계산,IQ4_XS,1.0,,1.0,numeric_match,1.1914,132,"계산식:  
+\[
+\frac{7 + 9 + 11 + 13 + 15}{5} = \frac{55}{5} = 11
+\]
+
+정수: **11**",
+FACT-024,사실 정확성,평균 계산,IQ4_XS,1.0,,1.0,numeric_match,1.1663,134,"계산식:  
+\[
+\frac{8 + 10 + 12 + 14 + 16}{5} = \frac{60}{5} = 12
+\]
+
+정수: **12**",
+FACT-025,사실 정확성,평균 계산,IQ4_XS,1.0,,1.0,numeric_match,1.2109,134,"계산식:  
+\[
+\frac{9 + 11 + 13 + 15 + 17}{5} = \frac{65}{5} = 13
+\]
+
+정수: **13**",
+FACT-026,사실 정확성,평균 계산,IQ4_XS,1.0,,1.0,numeric_match,1.123,125,"계산식:  
+\[
+\frac{10 + 12 + 14 + 16 + 18}{5} = \frac{70}{5} = 14
+\]
+
+정수: **14**",
+FACT-027,사실 정확성,평균 계산,IQ4_XS,1.0,,1.0,numeric_match,1.1806,136,"계산식:  
+\[
+\frac{11 + 13 + 15 + 17 + 19}{5} = \frac{75}{5} = 15
+\]
+
+정수: **15**",
+FACT-028,사실 정확성,평균 계산,IQ4_XS,1.0,,1.0,numeric_match,1.1671,132,"계산식:  
+\[
+\frac{5 + 7 + 9 + 11 + 13}{5} = \frac{45}{5} = 9
+\]
+
+정수: **9**",
+FACT-029,사실 정확성,평균 계산,IQ4_XS,1.0,,1.0,numeric_match,1.227,132,"계산식:  
+\[
+\frac{6 + 8 + 10 + 12 + 14}{5} = \frac{50}{5} = 10
+\]
+
+정수: **10**",
+FACT-030,사실 정확성,평균 계산,IQ4_XS,1.0,,1.0,numeric_match,1.1412,132,"계산식:  
+\[
+\frac{7 + 9 + 11 + 13 + 15}{5} = \frac{55}{5} = 11
+\]
+
+정수: **11**",
+INST-001,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.5989,135,"1|사과|2
+2|배|1
+3|포도|2",
+INST-002,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.7561,204,"1|배|1
+2|포도|2
+3|자두|2",
+INST-003,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.3259,154,"1|포도|2
+2|자두|2
+3|감|1",
+INST-004,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.5519,177,"1|자두|2
+2|감|1
+3|복숭아|3",
+INST-005,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.4332,148,"1|감|1
+2|복숭아|3
+3|참외|2",
+INST-006,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.518,171,"1|복숭아|3
+2|참외|2
+3|수박|2",
+INST-007,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.51,167,"1|참외|2
+2|수박|2
+3|딸기|2",
+INST-008,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.4427,166,"1|수박|2
+2|딸기|2
+3|키위|2",
+INST-009,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.388,156,"1|딸기|2
+2|키위|2
+3|사과|2",
+INST-010,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.5776,179,"1|키위|2
+2|사과|2
+3|배|1",
+INST-011,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.402,157,"1|사과|2
+2|배|1
+3|포도|2",
+INST-012,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.4616,165,"1|배|1
+2|포도|2
+3|자두|2",
+INST-013,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.6357,206,"1|포도|2
+2|자두|2
+3|감|1",
+INST-014,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.4821,173,"1|자두|2
+2|감|1
+3|복숭아|3",
+INST-015,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.8027,208,"1|감|1
+2|복숭아|3
+3|참외|2",
+INST-016,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.613,183,"1|복숭아|3
+2|참외|2
+3|수박|2",
+INST-017,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.3488,143,"1|참외|2
+2|수박|2
+3|딸기|2",
+INST-018,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.7612,199,"1|수박|2
+2|딸기|2
+3|키위|2",
+INST-019,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.5658,177,"1|딸기|2
+2|키위|2
+3|사과|2",
+INST-020,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.4925,172,"1|키위|2
+2|사과|2
+3|배|1",
+INST-021,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.6071,185,"1|사과|2
+2|배|1
+3|포도|2",
+INST-022,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.7074,197,"1|배|1
+2|포도|2
+3|자두|2",
+INST-023,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.4845,159,"1|포도|2
+2|자두|2
+3|감|1",
+INST-024,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.4654,174,"1|자두|2
+2|감|1
+3|복숭아|3",
+INST-025,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.7564,201,"1|감|1
+2|복숭아|3
+3|참외|2",
+INST-026,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,2.0216,235,"1|복숭아|3
+2|참외|2
+3|수박|2",
+INST-027,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.5311,165,"1|참외|2
+2|수박|2
+3|딸기|2",
+INST-028,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.3078,154,"1|수박|2
+2|딸기|2
+3|키위|2",
+INST-029,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.5177,166,"1|딸기|2
+2|키위|2
+3|사과|2",
+INST-030,지시 이행,출력 제약,IQ4_XS,1.0,,1.0,exact_rows:3/3,1.592,175,"1|키위|2
+2|사과|2
+3|배|1",
+KO-001,한국어 품질,문장 다듬기,IQ4_XS,,,,manual_review,1.9774,225,"해당 건은 현재 확인 중이며, 확인이 완료되는 대로 다시 공유드리겠습니다.",
+KO-002,한국어 품질,요약,IQ4_XS,,,,manual_review,2.054,232,"09:10부터 API 응답 지연이 발생했으며, DB CPU는 정상이었으나 검색 큐 대기 시간이 급증했다. 09:32 검색 노드를 추가해 09:41 지연이 해소되었고, 색인 작업과 조회 트래픽의 자원 경합이 원인으로 추정된다.",
+KO-003,한국어 품질,쉬운 설명,IQ4_XS,,,,manual_review,1.9224,196,"API는 프로그램들이 서로 정보를 주고받을 때 쓰는 약속된 주문 창구입니다. 식당에서 메뉴를 보고 주문하면 주방이 요리를 만들어 주는 것처럼, 앱이 API에 요청하면 필요한 결과를 받아옵니다. 덕분에 개발자는 복잡한 내부 과정을 몰라도 다른 서비스의 기능을 쉽게 이용할 수 있습니다.",
+KO-004,한국어 품질,톤 조정,IQ4_XS,,,,manual_review,2.1141,254,"- “요구사항이 예상보다 늦게 전달되면서 일정에 여유가 부족해졌습니다. 앞으로는 가능한 한 사전에 공유해 주시면 일정을 안정적으로 관리하는 데 큰 도움이 될 것 같습니다.”
+
+또는 조금 더 부드럽게:
+
+- “요구사항 전달 시점이 지연되면서 일정 조율이 어려웠습니다. 다음부터는 미리 공유해 주시면 팀 전체가 일정을 더 원활하게 진행할 수 있을 것 같습니다.”",
+KO-005,한국어 품질,핵심 추출,IQ4_XS,,,,manual_review,3.5185,427,"- 결정사항
+  - 캐시 TTL은 10분으로 적용한다.
+  - 모니터링 대시보드 초안은 운영팀이 작성한다.
+
+- 미결사항
+  - 알림 임계치는 트래픽 측정 후 확정한다.
+  - 배포일은 다음 주 화요일로 잠정 합의했으나 보안 검토 결과에 따라 확정한다.",
+KO-006,한국어 품질,오류 없는 요약,IQ4_XS,,,,manual_review,1.6414,167,"신규 검색 기능은 내부 테스트를 통과했으나 대량 데이터 성능 검증이 끝나지 않아, 제품팀의 이번 주 출시 희망에도 운영팀은 검증 완료 전 출시를 승인하지 않았다.",
+KO-007,한국어 품질,번역투 제거,IQ4_XS,,,,manual_review,1.2074,127,우리는 이 문제에 대해 조치를 취하고 후속 조치를 하겠습니다.,
+KO-008,한국어 품질,간결한 보고,IQ4_XS,,,,manual_review,1.6876,205,"1. 배포 완료: 배포는 정상적으로 완료되었으며, 오류율은 배포 전과 비슷한 수준입니다.  
+2. 이슈 발생: 일부 사용자의 로그인 세션이 초기화되는 현상이 확인되었습니다.  
+3. 조치 현황: 현재 원인을 확인 중이며, 재현 로그를 수집하고 있습니다.",
+KO-009,한국어 품질,문장 분리,IQ4_XS,,,,manual_review,2.1708,279,"현재 배치 작업은 정상적으로 완료되지만, 처리 시간이 지난주보다 약 40퍼센트 늘어났다. 아직 실패는 없으나, 데이터 증가 때문인지 외부 API 지연 때문인지는 확인되지 않았다.",
+KO-010,한국어 품질,사용자 안내,IQ4_XS,,,,manual_review,2.4272,266,"[공지] 서비스 점검 안내
+
+- 점검 일시: YYYY-MM-DD HH:MM ~ HH:MM (15분)
+- 영향 범위: 점검 시간 동안 로그인 불가
+- 로그인 기반 서비스 이용 불가
+- 점검 종료 후 정상 이용 가능",
+KO-011,한국어 품질,문장 다듬기,IQ4_XS,,,,manual_review,2.6857,363,"해당 건은 현재 확인 중이며, 확인이 완료되는 대로 다시 공유드리겠습니다.",
+KO-012,한국어 품질,요약,IQ4_XS,,,,manual_review,1.9252,221,"09:10부터 API 응답 지연이 발생했으며, DB CPU는 정상이었으나 검색 큐 대기 시간이 급증했습니다.  
+09:32 검색 노드 추가 후 09:41 지연이 해소되었고, 색인 작업과 조회 트래픽의 자원 경합이 원인으로 추정됩니다.",
+KO-013,한국어 품질,쉬운 설명,IQ4_XS,,,,manual_review,1.7814,186,API는 식당에서 메뉴를 보고 주문하면 주방이 음식을 만들어 주는 것과 같습니다. 앱이나 프로그램이 서로 필요한 정보를 요청하고 받을 수 있게 해주는 주문 창구 같은 역할이에요.,
+KO-014,한국어 품질,톤 조정,IQ4_XS,,,,manual_review,1.611,171,"일정에 영향을 주지 않도록 요구사항을 함께 조율하면 좋겠습니다.  
+다음부터는 일정을 고려해 요청 시점을 미리 공유해 주시면 더 원활하게 진행할 수 있습니다.  
+필요하시면 제가 우선순위를 정리해 드리겠습니다.",
+KO-015,한국어 품질,핵심 추출,IQ4_XS,,,,manual_review,3.8512,484,"- 결정사항: 캐시 TTL은 10분으로 적용한다.
+- 결정사항: 모니터링 대시보드 초안은 운영팀이 만든다.
+- 미결사항: 알림 임계치는 트래픽 측정 후 확정한다.
+- 미결사항: 배포일은 보안 검토 결과에 따라 바뀔 수 있다.",
+KO-016,한국어 품질,오류 없는 요약,IQ4_XS,,,,manual_review,1.612,146,"신규 검색 기능은 내부 테스트를 통과했으나 대량 데이터 성능 검증이 미완료되어, 제품팀의 이번 주 출시 희망에도 운영팀이 승인을 보류했다.",
+KO-017,한국어 품질,번역투 제거,IQ4_XS,,,,manual_review,1.5527,186,저희는 이 문제에 대해 조치를 취하고 후속 조치를 하겠습니다.,
+KO-018,한국어 품질,간결한 보고,IQ4_XS,,,,manual_review,1.6624,159,"1. 배포는 완료되었습니다.
+2. 오류율은 배포 전과 비슷한 수준입니다.
+3. 일부 사용자의 로그인 세션이 초기화되어 원인을 확인 중이며 재현 로그를 수집하고 있습니다.",
+KO-019,한국어 품질,문장 분리,IQ4_XS,,,,manual_review,2.4585,300,현재 배치 작업은 정상적으로 완료되지만 처리 시간이 지난주보다 약 40퍼센트 늘어났다. 아직 실패는 없으나 데이터 증가 때문인지 외부 API 지연 때문인지는 확인되지 않았다.,
+KO-020,한국어 품질,사용자 안내,IQ4_XS,,,,manual_review,2.1946,241,"서비스 점검으로 인해 15 분간 로그인이 불가능합니다.  
+점검 시간 동안 모든 사용자의 로그인 접근이 제한됩니다.  
+점검 종료 후 즉시 로그인이 가능합니다.",
+KO-021,한국어 품질,문장 다듬기,IQ4_XS,,,,manual_review,2.463,300,"해당 건은 현재 확인 중이며, 확인이 완료되는 대로 다시 공유드리겠습니다.",
+KO-022,한국어 품질,요약,IQ4_XS,,,,manual_review,2.1484,238,"09:10부터 API 응답 지연이 발생했으며, DB CPU는 정상이었으나 검색 큐 대기 시간이 급증했습니다. 09:32 검색 노드 추가 후 09:41 지연이 해소되었고, 색인 작업과 조회 트래픽의 자원 경합이 원인으로 추정됩니다.",
+KO-023,한국어 품질,쉬운 설명,IQ4_XS,,,,manual_review,1.9333,194,API는 식당에서 고객이 메뉴를 보고 주문하면 주방이 음식을 만들어 주는 것과 같은 연결 통로입니다. 사용자가 특정 정보를 요청하면 프로그램이 그 요청을 받아 필요한 데이터를 가져오거나 처리해 돌려줍니다. 덕분에 서로 다른 앱이나 서비스가 복잡한 내부 구조를 몰라도 쉽게 대화하듯 정보를 주고받을 수 있습니다.,
+KO-024,한국어 품질,톤 조정,IQ4_XS,,,,manual_review,2.0583,232,요구사항 전달 시점을 조금 더 앞당기면 일정을 안정적으로 관리할 수 있을 것 같습니다. 앞으로는 필요한 정보를 미리 공유해 주시면 감사하겠습니다. 전달이 어려운 부분이 있다면 함께 조정할 방법을 찾아보겠습니다.,
+KO-025,한국어 품질,핵심 추출,IQ4_XS,,,,manual_review,6.486,745,"결정사항: - 캐시 TTL 10분 적용, - 모니터링 대시보드 초안 운영팀 작성.
+미결사항: - 알림 임계치 트래픽 측정 후 확정, - 배포일 보안 검토 결과에 따라 변동 가능.",
+KO-026,한국어 품질,오류 없는 요약,IQ4_XS,,,,manual_review,1.5419,144,"신규 검색 기능은 내부 테스트를 통과했으나 대량 데이터 성능 검증이 미완료되어, 제품팀의 이번 주 출시 희망에도 운영팀이 승인을 보류했다.",
+KO-027,한국어 품질,번역투 제거,IQ4_XS,,,,manual_review,1.3724,151,저희는 이 문제에 대해 조치를 취하고 후속 조치를 하겠습니다.,
+KO-028,한국어 품질,간결한 보고,IQ4_XS,,,,manual_review,5.613,731,"① 배포 완료, ② 오류율 배포 전과 유사, ③ 일부 사용자 로그인 세션 초기화 발생. 원인 확인 중이며 재현 로그를 수집하고 있습니다.",
+KO-029,한국어 품질,문장 분리,IQ4_XS,,,,manual_review,2.6657,283,현재 배치 작업은 정상적으로 완료되지만 처리 시간이 지난주보다 약 40 퍼센트 늘어났다. 아직 실패는 없으나 데이터 증가 때문인지 외부 API 지연 때문인지는 확인되지 않았다.,
+KO-030,한국어 품질,사용자 안내,IQ4_XS,,,,manual_review,4.1427,522,서비스 점검으로 인해 오늘 10:00부터 10:15까지 15 분간 로그인 기능이 일시적으로 중단됩니다. 해당 시간 동안 모든 사용자는 로그인할 수 없습니다. 점검 완료 후 로그인 기능이 정상화됩니다.,
+LOG-001,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,2.1873,244,"계산식:  
+\(20 \times 6 - 3 \times 4 = 120 - 12 = 108\)
+
+최종 정수: **108**",
+LOG-002,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,2.5324,335,"계산식:  
+\(23 \times 7 = 161\)  
+\(4 \times 4 = 16\)  
+\(161 - 16 = 145\)
+
+최종 정수: **145**",
+LOG-003,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,1.7121,182,"계산식:  
+\(26 \times 8 - 5 \times 4 = 208 - 20 = 188\)
+
+최종 정수: **188**",
+LOG-004,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,1.8385,243,"계산식:  
+\(29 \times 9 - 2 \times 4 = 261 - 8 = 253\)
+
+최종 정수: **253**",
+LOG-005,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,1.9024,247,"계산식:  
+\(32 \times 10 - 3 \times 4 = 320 - 12 = 308\)
+
+최종 정수: **308**",
+LOG-006,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,2.0344,267,"계산식:  
+\(35 \times 11 - 4 \times 4 = 385 - 16 = 369\)
+
+최종 정수: **369**",
+LOG-007,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,1.7641,227,"계산식:  
+\(38 \times 5 - 5 \times 4 = 190 - 20 = 170\)
+
+최종 정수: **170**",
+LOG-008,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,1.779,241,"계산식:  
+\(41 \times 6 - 2 \times 4 = 246 - 8 = 238\)
+
+최종 정수: **238**",
+LOG-009,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,1.7792,231,"계산식:  
+\(44 \times 7 - 3 \times 4 = 308 - 12 = 296\)
+
+최종 정수: **296**",
+LOG-010,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,1.9281,251,"계산식:  
+\(47 \times 8 - 4 \times 4 = 376 - 16 = 360\)
+
+최종 정수: **360**",
+LOG-011,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,1.7813,229,"계산식:  
+\(50 \times 9 - 5 \times 4 = 450 - 20 = 430\)
+
+최종 정수: **430**",
+LOG-012,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,2.1428,276,"계산식:  
+\(53 \times 10 - 2 \times 4 = 530 - 8 = 522\)
+
+최종 정수: **522**",
+LOG-013,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,1.9859,250,"계산식:  
+\(56 \times 11 - 3 \times 4 = 616 - 12 = 604\)
+
+최종 정수: **604**",
+LOG-014,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,2.4002,328,"계산식:  
+\(59 \times 5 = 295\)  
+\(4 \times 4 = 16\)  
+\(295 - 16 = 279\)
+
+최종 정수: **279**",
+LOG-015,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,1.8609,231,"계산식:  
+\(62 \times 6 - 5 \times 4 = 372 - 20 = 352\)
+
+최종 정수: **352**",
+LOG-016,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,1.7735,240,"계산식:  
+\(65 \times 7 - 2 \times 4 = 455 - 8 = 447\)
+
+최종 정수: **447**",
+LOG-017,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,2.2181,295,"계산식:  
+\(68 \times 8 = 544\)  
+\(3 \times 4 = 12\)  
+\(544 - 12 = 532\)
+
+최종 정수: **532**",
+LOG-018,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,2.2279,280,"계산식:  
+\(71 \times 9 - 4 \times 4 = 639 - 16 = 623\)
+
+최종 정수: **623**",
+LOG-019,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,1.8434,231,"계산식:  
+\(74 \times 10 - 5 \times 4 = 740 - 20 = 720\)
+
+최종 정수: **720**",
+LOG-020,논리·추론,다단계 산술,IQ4_XS,1.0,,1.0,numeric_match,2.0997,275,"계산식:  
+\(77 \times 11 - 2 \times 4 = 847 - 8 = 839\)
+
+최종 정수: **839**",
+LOG-021,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,2.6175,311,"가능한 순서는 하나뿐입니다.
+
+**백업 → 정리 → 배포 → 모니터링 → 검증**",
+LOG-022,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,1.9696,250,"가능한 순서는 하나뿐입니다.
+
+**배포 → 모니터링 → 백업 → 정리 → 검증**",
+LOG-023,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,1.7689,248,"가능한 순서는 하나뿐입니다.
+
+**정리 → 검증 → 모니터링 → 백업 → 배포**",
+LOG-024,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,2.3816,338,"가능한 순서는 하나뿐입니다.
+
+**정리 → 배포 → 백업 → 검증 → 모니터링**
+
+조건을 연결하면 다음과 같습니다.
+
+- 정리 < 배포
+- 배포 < 백업
+- 백업 < 검증
+- 검증 < 모니터링
+
+따라서 전체 순서는 반드시
+
+**정리, 배포, 백업, 검증, 모니터링**
+
+입니다.",
+LOG-025,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,2.0462,280,"가능한 순서는 하나뿐입니다.
+
+**배포 → 검증 → 정리 → 백업 → 모니터링**",
+LOG-026,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,1.7697,238,"가능한 순서는 하나뿐입니다.
+
+**배포 → 백업 → 모니터링 → 정리 → 검증**",
+LOG-027,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,1.9995,274,"가능한 순서는 하나뿐입니다.
+
+**정리 → 백업 → 검증 → 배포 → 모니터링**",
+LOG-028,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,1.9988,265,"가능한 순서는 하나뿐입니다.
+
+**모니터링 → 정리 → 배포 → 검증 → 백업**",
+LOG-029,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,2.6401,364,"가능한 순서는 **1개뿐**입니다.
+
+조건을 연결하면:
+
+- 모니터링 → 배포
+- 배포 → 검증
+- 검증 → 백업
+- 백업 → 정리
+
+따라서 전체 순서는:
+
+**모니터링 → 배포 → 검증 → 백업 → 정리**",
+LOG-030,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,1.8457,232,"가능한 순서는 하나뿐입니다.
+
+**검증 → 백업 → 모니터링 → 배포 → 정리**",
+LOG-031,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,1.7252,242,"가능한 순서는 하나뿐입니다:
+
+**배포, 검증, 정리, 모니터링, 백업**",
+LOG-032,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,2.0776,278,"가능한 순서는 하나뿐입니다.
+
+**배포 → 모니터링 → 정리 → 검증 → 백업**",
+LOG-033,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,2.1069,289,"조건을 순서대로 연결하면 다음과 같습니다.
+
+- 모니터링 → 백업
+- 백업 → 배포
+- 배포 → 검증
+- 검증 → 정리
+
+따라서 가능한 실행 순서는 하나뿐입니다.
+
+**모니터링, 백업, 배포, 검증, 정리**",
+LOG-034,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,2.2028,308,"가능한 순서는 하나뿐입니다.
+
+**검증 → 백업 → 모니터링 → 배포 → 정리**
+
+조건이 모두 순차적으로 연결되어 있기 때문입니다:
+
+- 검증 → 백업
+- 백업 → 모니터링
+- 모니터링 → 배포
+- 배포 → 정리
+
+따라서 전체 순서는 **검증, 백업, 모니터링, 배포, 정리**입니다.",
+LOG-035,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,2.1075,285,"가능한 순서는 하나뿐입니다.
+
+**모니터링 → 검증 → 백업 → 배포 → 정리**",
+LOG-036,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,1.7603,247,"가능한 순서는 하나뿐입니다.
+
+**정리 → 검증 → 모니터링 → 백업 → 배포**",
+LOG-037,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,2.1707,297,"가능한 순서는 하나뿐입니다.
+
+**검증 → 모니터링 → 배포 → 백업 → 정리**",
+LOG-038,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,2.2471,290,"가능한 순서는 하나뿐입니다.
+
+**검증 → 백업 → 배포 → 정리 → 모니터링**",
+LOG-039,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,2.6352,343,"가능한 순서는 하나뿐입니다.
+
+**모니터링 → 백업 → 정리 → 배포 → 검증**
+
+조건을 순서대로 연결하면:
+
+- 모니터링 < 백업
+- 백업 < 정리
+- 정리 < 배포
+- 배포 < 검증
+
+따라서 전체 순서는 **모니터링, 백업, 정리, 배포, 검증**입니다.",
+LOG-040,논리·추론,순서 제약,IQ4_XS,1.0,,1.0,ordered_sequence,2.5736,336,"가능한 순서는 하나뿐입니다.
+
+**배포 → 검증 → 정리 → 백업 → 모니터링**
+
+조건을 순서대로 연결하면:
+
+- 배포 → 검증
+- 검증 → 정리
+- 정리 → 백업
+- 백업 → 모니터링
+
+따라서 전체 순서는 **배포, 검증, 정리, 백업, 모니터링**입니다.",
