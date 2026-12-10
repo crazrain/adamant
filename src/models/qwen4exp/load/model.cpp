@@ -12,8 +12,18 @@ int model(Context& context) {
     auto& rope_cfg = *context.rope_cfg;
     auto& err = *context.err;
 
+<<<<<<< HEAD
     auto& g = *context.g;
     int64_t K = g.n_expert_used;
+=======
+    basalt::core::ModelGeometry g;   // the model file's metadata sets it here; the load's gate has already picked the shape from it
+    {
+        const basalt::GgufFile pack_meta(o.native_shards.front());
+        const std::string refused = geometry_from_meta(pack_meta, g);
+        if (!refused.empty()) return fatal_start_error(o.model + ": " + refused);
+    }
+    int64_t K = 10;
+>>>>>>> origin/main
     // THE ROPE CONFIG RESOLVES HERE, BEFORE ANY WEIGHT MOVES - the CLI and the model file have both spoken,
     // and `session_init` below builds the rope table from it and captures the kernels reading its constants
     // (rope_scaling.hpp); the only hard constraint is "set before that", and dying on a bad rope key beats

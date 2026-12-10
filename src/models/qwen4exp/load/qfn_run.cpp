@@ -234,6 +234,27 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     // Where the experts live.  The model keeps every quantized tensor in its GGUF form, so its experts run in verify
     // windows only (--spec) and its dense projections, head and embedding come from the source tensors.
     {
+<<<<<<< HEAD
+=======
+        basalt::core::ModelGeometry g0;
+        try {
+            const basalt::GgufFile pack_meta(o.native_shards.front());
+            const std::string refused = geometry_from_meta(pack_meta, g0);
+            if (!refused.empty()) return fatal_start_error(o.model + ": " + refused);
+            select_shape(g0);
+            // the kernels and the planners are instantiated for Flash-Next's widths and for the 2048-wide shape's
+            // (a 256-wide indexer head is not carried); a pack of another shape is read here so its widths are
+            // named, and refused before anything is allocated.
+            if (shape_index() == kMoeShape)
+                return fatal_start_error(o.model + ": shape (" + std::to_string(g0.n_embd) + ", " + std::to_string(g0.n_head) +
+                                         ", " + std::to_string(g0.ssm_v_heads) + ", " + std::to_string(g0.idx_key_dim) + ", " +
+                                         std::to_string(g0.n_ff) + ", " + std::to_string(g0.hc_lr) +
+                                         ") is not compiled in, the kernels are built for Flash-Next's (2560, 24, 48, 128, 640, 320) "
+                                         "and the 2048-wide shape's (2048, 16, 32, 128, 512, 256)");
+        } catch (const std::exception& e) {
+            return fatal_start_error(o.model + ": " + e.what());
+        }
+>>>>>>> origin/main
         std::vector<uint8_t> text;
         bool layout_ok = basalt::core::read_range(srcs.experts_layout, text, err) &&
                          basalt::kernels::cpu::expert_layout_load_text(std::string(text.begin(), text.end()), geometry.n_layers,

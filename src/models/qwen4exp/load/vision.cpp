@@ -19,8 +19,12 @@ int vision(Context& context) {
     // is a mapping of the ORIGINAL second GGUF shard, the six weights are already loaded in the arena, and the
     // three buffers are the only allocation.
     basalt::kernels::PleTable ple_table;
+<<<<<<< HEAD
     ss.ple.w.n_embd = (int) g.n_embd;
     std::vector<float> ple_emb_host((size_t) basalt::kernels::NG_N_EMBD);
+=======
+    std::vector<float> ple_emb_host((size_t) basalt::kernels::ple_n_embd());
+>>>>>>> origin/main
     float* ple_emb_dev = nullptr;
     float* ple_scratch = nullptr;
     {

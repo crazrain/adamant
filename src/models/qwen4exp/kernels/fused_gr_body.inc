@@ -6,13 +6,20 @@ namespace {
 constexpr int N = Q4_SHAPE.embd;         // n_embd
 constexpr int HC = 4;           // streams
 constexpr int D = N * HC;       // 10240
+<<<<<<< HEAD
 constexpr int LR = Q4_SHAPE.lr;  // hc_lr
+=======
+constexpr int LR = 320;         // hc_lr
+>>>>>>> origin/main
 constexpr int THREADS = 256;
 constexpr int WARPS = THREADS / 32;
 constexpr int DOWN_BLOCKS = LR / WARPS;          // 40 blocks of 8 rows; one more for the inject rows
 constexpr int UP_COLS = 32;                      // columns d per `up` block (x 4 streams = 128 rows)
 constexpr int UP_BLOCKS = N / UP_COLS;           // 80
+<<<<<<< HEAD
 static_assert(LR % (8 * WARPS) == 0 && LR >= 256 && LR <= 512, "a w_up row is one or two 8-wide chunks per lane, a w_down block 8 rows");
+=======
+>>>>>>> origin/main
 
 __device__ __forceinline__ float warp_sum(float v) {
 #pragma unroll
@@ -665,6 +672,7 @@ void fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, voi
     for (int t = 0; t < n_tok; ++t) {
         m.a[t] = a[t];
         const FusedGrArgs& x = a[t];
+<<<<<<< HEAD
         const char* bad = !x.R ? "R"
                        : !x.w_norm ? "w_norm"
                        : !x.w_down ? "w_down"
@@ -681,6 +689,12 @@ void fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, voi
                        : nullptr;
         if (bad) {
             basalt::log::error("basalt", "fused_gr_read_multi: invalid arguments for token %d (%s)", t, bad);
+=======
+        if (!x.R || !x.w_norm || !x.w_down || !x.w_up || !x.lo || !x.rs || !x.mixed || (x.w_inject && !x.inject_out) ||
+            (x.apply && (!x.bo_prev || !x.inj_prev || !x.R_out)) || x.w_down != a[0].w_down || x.w_up != a[0].w_up ||
+            x.w_inject != a[0].w_inject || x.w_norm != a[0].w_norm) {
+            basalt::log::error("basalt", "fused_gr_read_multi: invalid arguments for token %d", t);
+>>>>>>> origin/main
             std::exit(1);
         }
     }

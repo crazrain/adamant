@@ -1357,7 +1357,11 @@ bool ple_issue_token(const PleRun& p, std::string& err) {
 bool ple_finish_token(const PleRun& p, void* stream, std::string& err) {
     if (!p.ready()) { err = "ple_finish_token: the PLE run is not ready"; return false; }
     if (!p.table->collect(p.emb_host, err)) { err = "ple_finish_token: " + err; return false; }
+<<<<<<< HEAD
     if (cudaMemcpyAsync(p.emb_dev, p.emb_host, (size_t) p.w.n_embd * sizeof(float),
+=======
+    if (cudaMemcpyAsync(p.emb_dev, p.emb_host, (size_t) basalt::kernels::ple_n_embd() * sizeof(float),
+>>>>>>> origin/main
                         cudaMemcpyHostToDevice, (cudaStream_t) stream) != cudaSuccess) {
         err = "ple_finish_token: the row upload failed";
         return false;

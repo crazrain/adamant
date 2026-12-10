@@ -108,12 +108,20 @@ int iq4nl_code(int code);
 ///     y[j + QK4_NL/2] = d * kvalues[qs[j] >> 4];
 /// so byte j carries elements j and j+16 - NOT 2j and 2j+1, which is the natural reading and which produces
 /// a perfectly plausible embedding of the wrong 160 values.
+<<<<<<< HEAD
 void iq4nl_dequant_row(const uint8_t* row, float* out, int width = PLE_HEAD_DIM);
+=======
+void iq4nl_dequant_row(const uint8_t* row, float* out160, int hd = PLE_HEAD_DIM);
+>>>>>>> origin/main
 
 /// One 320-byte BF16 row -> 160 floats.  bf16 is the top half of an f32, so widening is exact for every value,
 /// normal or not: no codebook, no scale, no rounding to get wrong.  Each pair of bytes is assembled little-endian
 /// rather than reinterpreted, so the host's own byte order does not enter it.
+<<<<<<< HEAD
 void bf16_dequant_row(const uint8_t* row, float* out, int width = PLE_HEAD_DIM);
+=======
+void bf16_dequant_row(const uint8_t* row, float* out160, int hd = PLE_HEAD_DIM);
+>>>>>>> origin/main
 
 /// How the table's rows are read. `Direct` is the default: 4 KiB reads from the SSD (platform::DirectFile),
 /// so the table never occupies the process's memory. `Mmap` is the earlier memory-mapped path, kept as the

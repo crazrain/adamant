@@ -1,10 +1,17 @@
 // basalt/models/qwen4exp/shape.hpp - the shapes of the Qwen4-Exp architecture the kernels are compiled for.
 //
+<<<<<<< HEAD
 // A pack states its own widths in its metadata. Flash-Next, Qwen4-MoE (transformers' Qwen4MoeTextConfig
 // defaults) and Qwen4-35B-A3B are compiled in; the load picks one from the pack's geometry (`select_shape`)
 // and a pack of any other shape is refused. Kernels that hold a width as a compile-time constant are
 // instantiated for each shape and called through the active one, so Flash-Next keeps exactly the code it
 // had. Host code reads the active shape.
+=======
+// A pack states its own widths in its metadata.  Several sets of widths are built into the engine: Flash-Next's and
+// Qwen4-MoE's.  All are compiled in; the load picks one from the pack's geometry (`select_shape`) and a pack of any
+// other shape is refused.  Kernels that hold a width as a compile-time constant are instantiated for each shape and
+// called through the active one, so Flash-Next keeps exactly the code it had.  Host code reads the active shape.
+>>>>>>> origin/main
 #pragma once
 
 #include <cstdint>
@@ -29,8 +36,14 @@ inline constexpr Shape kA3b{2048, 16, 32, 128, 512, 256};
 static_assert(kFlash.value() == kFlash.heads * 256 && kMoe.value() == kMoe.heads * 256 && kA3b.value() == kA3b.heads * 256,
               "the attention output and the GDN output share buffers of one width");
 
+<<<<<<< HEAD
 /// Every shape built in, by index. The index is what the dispatching entry points switch on (each kernel file
 /// built per shape has one case per entry here, and a `static_assert` on kShapeCount).
+=======
+/// Every shape built in, by index.  The index is what the dispatching entry points switch on (each kernel file built
+/// per shape has one case per entry here, and a `static_assert` on kShapeCount: a new shape is a row here and a case
+/// there).
+>>>>>>> origin/main
 inline constexpr Shape kShapes[] = {kFlash, kMoe, kA3b};
 inline constexpr int kShapeCount = (int) (sizeof kShapes / sizeof kShapes[0]);
 inline constexpr int kFlashShape = 0, kMoeShape = 1, kA3bShape = 2;
@@ -42,7 +55,11 @@ inline int& active_shape_index_ref() {
 }
 inline int shape_index() { return active_shape_index_ref(); }
 inline const Shape& active_shape() { return kShapes[shape_index()]; }
+<<<<<<< HEAD
 /// Flash-Next's shape: the fast paths built for its widths only (the fused hyper-connection read, the mid chain).
+=======
+/// Flash-Next's shape: the fast paths built for its widths only (the fused hyper-connection read, the mid chain) key on this.
+>>>>>>> origin/main
 inline bool shape_is_flash() { return shape_index() == kFlashShape; }
 
 }  // namespace basalt::models::qwen4exp

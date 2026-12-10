@@ -334,6 +334,7 @@ By the Qwen team.
 
 The chat encoder in serve/models/qwen4_encoding.py is vendored from the model repository's encoding_qwen4.py (the
 tokenizer-dependent parts pruned). Licensed under the Apache License, Version 2.0, reproduced above.
+<<<<<<< HEAD
 
 The shared FP8 W8A8 GEMM (include/basalt/kernels/fp8_gemm.hpp, include/basalt/kernels/fp8_tma/fp8_gemm.cuh,
 src/kernels/cuda/fp8_gemm.cu) and its device helpers (include/basalt/kernels/fp8_tma/common.cuh) are ported from ninfer's
@@ -344,3 +345,5 @@ and src/common/ (memory.cuh, mma.cuh, pipeline.cuh, reduce.cuh, math.cuh, conver
 shapes/fused_h2048.cu; mix/fp8/kernel/output.cuh), and the converter's hc_fp8 rounding (fp8_row_quantize in
 tools/convert/checkpoint.py) from tools/convert/quantization/fp8_row.py (commit 85ccbb83). Licensed under the Apache
 License, Version 2.0, reproduced above.
+=======
+>>>>>>> origin/main

@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 // tests/models/qwen4exp/meta_test.cpp - the geometry a pack's metadata states: the built shapes, what is refused, and the
 // router, GDN gate and per-layer-embedding knobs (host only, no pack file).
 #include "models/qwen4exp/meta.hpp"
@@ -5,6 +6,13 @@
 
 #include <cstdio>
 #include <initializer_list>
+=======
+// tests/models/qwen4exp/meta_test.cpp - the geometry a pack's metadata states: the built shapes, what is refused, and
+// the router, GDN gate and per-layer-embedding knobs (host only, no pack file).
+#include "models/qwen4exp/meta.hpp"
+
+#include <cstdio>
+>>>>>>> origin/main
 #include <map>
 #include <string>
 
@@ -66,7 +74,11 @@ static Meta moe() {
     return m;
 }
 
+<<<<<<< HEAD
 // Qwen4-35B-A3B: 256 experts, top 8, indexer 128, hc rank 256, PLE on layer 1 with 128-wide rows
+=======
+// Qwen4-35B-A3B's provisional config: 256 experts, top 8, indexer 128, hc rank 256, PLE on layer 1 with 128-wide rows
+>>>>>>> origin/main
 static Meta a3b() {
     Meta m;
     m.u("qwen4exp.block_count", 40).u("qwen4exp.embedding_length", 2048).u("qwen4exp.attention.head_count", 16)
@@ -160,8 +172,11 @@ int main() {
     dense_wide.u("qwen4exp.embedding_length", 5120);
     check(!geometry_from_meta(dense_wide, g).empty(), "a dense pack at other widths is refused");
 
+<<<<<<< HEAD
     kernels::PleConsts c;
     check(c.eos == kernels::PLE_EOS_TOKEN_ID, "the PLE end id defaults to Flash-Next's");
+=======
+>>>>>>> origin/main
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }

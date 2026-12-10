@@ -284,6 +284,13 @@ add_library(kernels STATIC src/kernels/cuda/quantize_act.cu
                         src/kernels/cuda/iq_kernels.cu
                         src/ngram/ple_reader.cpp)
 target_link_libraries(kernels PUBLIC core artifact)
+# the geometry a pack's metadata states: the built shapes, the refusals and the knobs (host only)
+if(BUILD_TESTING)
+  add_executable(qwen4exp_meta_test tests/models/qwen4exp/meta_test.cpp)
+  target_include_directories(qwen4exp_meta_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_link_libraries(qwen4exp_meta_test PRIVATE artifact warnings)
+  basalt_cpu_test(NAME qwen4exp_meta_test COMMAND qwen4exp_meta_test)
+endif()
 # the tensor-core prompt attention vs the FP32 kernel and FP64 (GPU, synthetic, no model); with
 if(BUILD_TESTING)
   add_executable(qsa_prompt_attn_parity tests/models/qwen4exp/kernels/qsa_prompt_attn_parity.cpp)
@@ -523,6 +530,9 @@ if(BUILD_TESTING)
   add_executable(vision_preprocess_test tests/vision/preprocess_limit_test.cpp)
   target_link_libraries(vision_preprocess_test PRIVATE vision_core)
   basalt_cpu_test(NAME vision_preprocess_test COMMAND vision_preprocess_test)
+  add_executable(vision_geometry_test tests/vision/geometry_test.cpp)
+  target_link_libraries(vision_geometry_test PRIVATE vision_core)
+  basalt_cpu_test(NAME vision_geometry_test COMMAND vision_geometry_test)
 endif()
 add_dependencies(basalt-bench basalt basalt-device git_stamp)
 add_dependencies(serve_shared git_stamp)   # the engine's INFO commit=

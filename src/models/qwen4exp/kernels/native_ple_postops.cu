@@ -31,7 +31,10 @@
 #include <stdexcept>
 #include <string>
 
+#include "basalt/models/qwen4exp/shape.hpp"
+
 namespace basalt::kernels {
+<<<<<<< HEAD
 namespace {
 constexpr int H = 4, HISTORY = 9;
 __device__ float warp_sum(float x) {
@@ -311,8 +314,29 @@ template <int N>
 __global__ void __launch_bounds__(128) ple_win_conv_kernel(float* R, const float* gated, const float* normalized,
                                                           const uint16_t* weights, float* history, float* snap, int T) {
     ple_win_conv_dev<N>(R, gated, normalized, weights, history, snap, T, blockIdx.x * blockDim.x + threadIdx.x);
-}
+=======
+#define PLE_NS ple_2560
+#define PLE_N 2560
+#include "native_ple_postops_body.inc"
+#undef PLE_NS
+#undef PLE_N
+#define PLE_NS ple_2048
+#define PLE_N 2048
+#include "native_ple_postops_body.inc"
+#undef PLE_NS
+#undef PLE_N
 
+// each shape's hidden size has a copy above
+constexpr bool ple_widths_built() {
+    for (const models::qwen4exp::Shape& s : models::qwen4exp::kShapes)
+        if (s.embd != 2560 && s.embd != 2048) return false;
+    return true;
+>>>>>>> origin/main
+}
+static_assert(ple_widths_built(), "each shape's hidden size has a copy above");
+static bool ple_wide() { return models::qwen4exp::active_shape().embd == 2560; }
+
+<<<<<<< HEAD
 // the rows are segments of different sequences: a segment's first row runs its rows' conv in order over the history
 // held at that row, the others are idle
 template <int N>
@@ -409,6 +433,21 @@ static void native_ple_postops_batch_impl(float* key, float* hidden, const float
     conv_residual_batch_kernel<N><<<blocks, 256, 0, st>>>(history, query_norm, w.conv1d_f16, hidden, gated, T);
     history_batch_kernel<N><<<(N * H) / 256, 256, 0, st>>>(history, query_norm, T);
     launch_check();
+=======
+void native_ple_postops(const float* projected_key, const float* hidden, const float* value, const float* history,
+                        const PleWeights& w, const NativePlePostopsBuffers& b, void* stream) {
+    if (ple_wide()) ple_2560::native_ple_postops(projected_key, hidden, value, history, w, b, stream);
+    else ple_2048::native_ple_postops(projected_key, hidden, value, history, w, b, stream);
+}
+void native_ple_window(const PleWindowArgs& a, const PleWeights& w, void* stream) {
+    if (ple_wide()) ple_2560::native_ple_window(a, w, stream);
+    else ple_2048::native_ple_window(a, w, stream);
+}
+void native_ple_postops_batch(float* key, float* hidden, const float* value, float* history, const PleWeights& w,
+                              float* query_norm, float* gated, float* gate, int T, void* stream) {
+    if (ple_wide()) ple_2560::native_ple_postops_batch(key, hidden, value, history, w, query_norm, gated, gate, T, stream);
+    else ple_2048::native_ple_postops_batch(key, hidden, value, history, w, query_norm, gated, gate, T, stream);
+>>>>>>> origin/main
 }
 
 void native_ple_postops(const float* projected_key, const float* hidden,

@@ -5,14 +5,23 @@
 #include "basalt/artifact/gguf_reader.hpp"
 #include "basalt/model/adapter.hpp"
 #include "basalt/models/qwen4exp/decode/layout.hpp"
+<<<<<<< HEAD
 #include "basalt/models/qwen4exp/shape.hpp"
 #include "basalt/models/qwen4exp/kernels/ngram.hpp"
+=======
+#include "basalt/models/qwen4exp/kernels/ngram.hpp"
+#include "basalt/models/qwen4exp/shape.hpp"
+>>>>>>> origin/main
 
 #include <string>
 
 namespace basalt::models::qwen4exp {
 
+<<<<<<< HEAD
 /// The index of the shape (Flash-Next's, Qwen4-MoE's, Qwen4-35B-A3B's) a geometry's widths make, or -1 when they are none of them.
+=======
+/// The index of the shape (Flash-Next's, Qwen4-MoE's, ...) a geometry's widths make, or -1 when they are none of them.
+>>>>>>> origin/main
 inline int shape_of(const core::ModelGeometry& g) {
     for (int i = 0; i < kShapeCount; ++i) {
         const Shape& s = kShapes[i];
