@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "models": [
+    {
+      "model": "models/Qwen4-35B-A3B-Heretic-v3-KO-Gate-NVFP4-Q8-PLE_IQ4_NL-mtp1209.basalt",
+      "alias": "Qwen4-35B-A3B",
+      "kv": "int8",
+      "kv-resident": 0,
+      "vision": "off"
+    }
+  ],
+  "engine": {
+    "decode-timing": true,
+    "degenerate-min": 4096,
+    "degenerate-run": 64,
+    "max-context": 32768,
+    "vram-reserve-mib": 1536,
+    "prefill-cpu-share": 0.5,
+    "expert-profile": "data/profiles/qwen4exp-40x256.prof",
+    "expert-profile-save": "data/profiles/qwen4exp-40x256.prof",
+  },
+  "server": {
+    "host": "0.0.0.0",
+    "port": 8090
+  }
+}
