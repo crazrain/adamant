@@ -1,0 +1,1 @@
+bin\basalt.floor.exe serve --config qwen4-35b-a3b-nvfp4-r11000.config

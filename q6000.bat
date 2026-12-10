@@ -1,0 +1,1 @@
+bin\basalt.floor8.exe serve --config qwen4-35b-a3b-nvfp4-r6000-new.config

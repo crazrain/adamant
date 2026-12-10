@@ -1,0 +1,1 @@
+bin\basalt.shape.exe serve --config qwen4-35b-a3b-nvfp4.config
