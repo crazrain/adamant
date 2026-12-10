@@ -137,7 +137,9 @@ struct PleTable::Impl {
     basalt::ngram::PleReader::Ticket prefetch_tickets[kMaxPrefetch] = {};
     uint32_t prefetch_keys[kMaxPrefetch][PLE_N_HEADS] = {};
     uint8_t prefetch_raw[kMaxPrefetch][PLE_N_HEADS * PLE_ROW_BYTES_MAX] = {};
-    int width = PLE_HEAD_DIM;
+    PleConsts consts{};
+    bool have_consts = false;
+    std::string consts_err;
     uint32_t rb = PLE_ROW_BYTES;      // bytes per row
     int hd = PLE_HEAD_DIM;            // values per row: the table's own (n_embd / 16)
     void decode(const uint8_t* row, float* out160) const {
