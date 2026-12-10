@@ -15,6 +15,7 @@ __pycache__/
 /packs/
 /mtp/
 /tmp/
+.tmp/
 /.ccache/
 .DS_Store
 /.chatgpt-bridge/
