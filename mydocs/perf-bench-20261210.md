@@ -11,7 +11,7 @@ lookup 3, `--vram-reserve-mib 6000`, `--prefill-cpu-share 0.5`, `--degenerate-mi
 `--vision`(gpu0), 프로파일 40x256(+save), conversation cache 256 MiB·8 슬롯·16,384 토큰(디스크 65,536 MiB).
 메트릭: expert_slots 8,029 / expert_cache 13,550 MiB / vram_free 6,026 / ram_experts 11,976 MiB,
 `pcie_frac 0.55`, GPU 유틸 0%에서 시작.
-태그 `20261210-f7b1209b` (w_0028–r_0043). 전 유효 런 `reused: 0`·`reasoning_tokens: 0`.
+태그 `20261210-f7b1209b` (r_0028–r_0043). 전 유효 런 `reused: 0`·`reasoning_tokens: 0`.
 솔로: 8080 엔진 하나만 카드에 잡힘(21264), 8090 비어 있음. 벤치 중 유저 트래픽 간발:
 `r_0002–r_0004`(88–91k prompt, 190.4–202.5 t/s)가 벤치 전후에 침범.
 
@@ -40,10 +40,34 @@ verify 읽기 원복 + prefill draft K/V fp8 행 읽기 + 배선)이 새 팩에�
 단어 uniq 110/153): 정답(`2,4,6`)을 찾은 뒤에도 음수 조합을 계속 TRY하다 토큰 소진.
 뺑뺑이 게이트(`degenerate-min 512 / run 128`)가 잡는 문자열 반복형과는 다른 종류.
 
+## A/B: floor7 vs floor7b (태그 `20261210-f7b1209c`, r_0044–r_0059)
+
+조건: 위 절과 동일(8080 솔로, `r6000-new`, reserve 6000) + exe만 `basalt.floor7b.exe`
+(12-10 10:15 빌드, 124,154,880 B, 엔진 commit `56b8d8f983-dirty` = `qwen4-pr58-full`
+트리). 슬롯 8,030, `pcie_frac 0.55`. 태그 `20261210-f7b1209c`, 3회 중앙값, 전 런
+`reused: 0`·`reasoning_tokens: 0`.
+
+| 항목 | t/s (min–max) | floor7 (`20261210-f7b1209b`) | Δ |
+|---|---|---|---|
+| prefill 4k | 6,567 (4,917–6,611) | 6,583 (6,556–6,602) | −0.2% |
+| prefill 16k | 6,409 (5,509–6,469) | 6,446 (6,387–6,536) | −0.6% |
+| prefill 32k | 6,511 (6,459–6,600) | 6,456 (6,439–6,558) | +0.8% |
+| chat decode (58t→512t) | 177.7 (175.9–179.2) | 202.7 (202.5–202.9) | **−12.3%** |
+| agent decode (34,509t→512t) | 181.8 (181.3–183.2) | 203.3 (202.9–203.5) | **−10.6%** |
+
+**판정: floor7b는 디코드 −11~12%. 프리필은 평탄.** 두 빌드의 갈래:
+`floor7.exe` = `adamant-floor` 워크트리(브랜치 `floor7b`, 엔진 commit `84329673df-dirty`),
+`floor7b.exe` = 메인 트리 `qwen4-pr58-full`(엔진 commit `56b8d8f983-dirty`).
+메인 트리 쪽 추가분 = `977e9a6c`(fused read의 lr를 shape에서 옴김) + `ffc658f3`(serve
+스테이징) — 디코드 경로인 fused read의 lr 변경이 −25 t/s의 후보(추론). 8090 프로브의
+57~69 t/s는 느린 쌍둥이(175선)가 경합에 눌린 얼굴과 맞다.
+- 서빙 유지값 = floor7. floor7b는 디코드에서 뒤처져 유지 후보가 아님.
+- chat decode 프리필 중앙값 491 = 58 토큰 프롬프트의 런1 콜드(186) 자국.
+
 ## 각주
 
 - chat decode 프리필 중앙값 541 t/s = 58 토큰 프롬프트의 런1 콜드(202) + 런2–3(541/551).
 - 서빙 라이브 세션(90,942t prompt)도 202.5 t/s: 벤치 중앙값과 동일 얼굴.
-- 엔진 `commit 84329673df-dirty` = 빌드 시 워킹트리 dirty (floor7b 배선 패치 포함, 미커밋).
-- 출처: `/metrics` 요청 레코드 `r_0028–r_0043`, `engine.log`(f644e4bd27d3dd8b)의 `decode timing`·
-  `resident RAM`·`expert cache auto` 줄.
+- 엔진 커밋 둘 다 `-dirty` = 빌드 시 워킹트리 패치(배선·스테이징) 미커밋.
+- 출처: `/metrics` 요청 레코드 `r_0028–r_0059`, `engine.log`(f644e4bd27d3dd8b)의
+  `decode timing`·`resident RAM`·`expert cache auto` 줄.
